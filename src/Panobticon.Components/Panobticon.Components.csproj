@@ -1,0 +1,40 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>Panobticon.Components</AssemblyName>
+    <RootNamespace>Panobticon.Components</RootNamespace>
+    <!-- Emit a Grasshopper assembly (.gha) instead of a plain .dll -->
+    <TargetExt>.gha</TargetExt>
+    <Version>1.0.0</Version>
+    <NoWarn>NU1701</NoWarn>
+    <!-- Copy the .gha to a build folder you can drag into Rhino's Components dir -->
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The Grasshopper package brings RhinoCommon, GH_IO and Grasshopper as
+         compile-time references. -->
+    <PackageReference Include="Grasshopper" Version="8.31.26126.13431" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Panobticon.Core\Panobticon.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Embed all component icons. Resource name becomes
+       Panobticon.Components.Resources.<FileName>.png -->
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\*.png" />
+  </ItemGroup>
+  <ItemGroup>
+    <Folder Include="Resources\" />
+  </ItemGroup>
+
+</Project>

@@ -7,7 +7,7 @@
     <RootNamespace>Panobticon.Components</RootNamespace>
     <!-- Emit a Grasshopper assembly (.gha) instead of a plain .dll -->
     <TargetExt>.gha</TargetExt>
-    <Version>1.0.0</Version>
+    <Version>2.0.0</Version>
     <NoWarn>NU1701</NoWarn>
     <!-- Copy the .gha to a build folder you can drag into Rhino's Components dir -->
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>

@@ -13,7 +13,7 @@ namespace Panobticon.Components
         public override Guid Id => new Guid("7C1F0A4E-2B9D-4E11-9A77-0F1E2D3C0001");
         public override string AuthorName => "";
         public override string AuthorContact => "";
-        public override string AssemblyVersion => "1.0.0";
+        public override string AssemblyVersion => "2.0.0";
     }
 
     /// <summary>Registers the ribbon category so all components group under one tab.</summary>

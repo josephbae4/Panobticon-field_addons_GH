@@ -2,12 +2,22 @@ using System;
 using System.IO;
 using System.Runtime.InteropServices;
 
-// Phase 1 P/Invoke sanity check — standalone, no Rhino dependency.
-// Spec §8 Test A and Test B.
+// Phase 1-3 P/Invoke sanity checks — standalone, no Rhino dependency.
 class Program
 {
     [DllImport("PanobticonCore.dll", CallingConvention = CallingConvention.Cdecl)]
     static extern int PanobticonPing();
+
+    [DllImport("PanobticonCore.dll", CallingConvention = CallingConvention.Cdecl)]
+    static extern void ComputeTemporalField(
+        double[] observerSeq, int nSteps, int nObs,
+        double[] obstacleTris, int nTri,
+        double originX, double originY, double originZ,
+        double cellSize, int nx, int ny, int nz,
+        double maxRange, double fovDeg,
+        int mode,
+        [Out] double[] outField,
+        [Out] double[] outBlind);
 
     [DllImport("PanobticonCore.dll", CallingConvention = CallingConvention.Cdecl)]
     static extern void ComputeVisibilityField(
@@ -186,6 +196,81 @@ class Program
                   $"f[0]={field[0]:F3}");
             Check("Phase2-Volume: right voxels vis=0.5 (1/2 observers)", Math.Abs(field[2]-0.5) < 0.05,
                   $"f[2]={field[2]:F3}");
+        }
+
+        // ── Test C: 시간 중첩 (spec §8) ──────────────────────────────────────────
+        // 2 스텝: 관찰자 A(-5,0,0) → step0, 관찰자 B(+5,0,0) → step1
+        // 벽: x=0 (single triangle). Grid 1D: 5 cells, centers -3,-1,1,3,5
+        Console.WriteLine("\n[Test C] Temporal Overlay — 2-step observer move with wall at x=0");
+        {
+            // observerSeq: [step0: obs_A, step1: obs_B]
+            double[] seq  = { -5,0,0,   5,0,0 };  // nSteps=2, nObs=1
+            double[] wall = { 0,-10,-10,  0,10,-10,  0,0,10 };
+            int total = 5;
+            double[] fUnion = new double[total]; double[] bUnion = new double[total];
+            double[] fIsect = new double[total]; double[] bIsect = new double[total];
+            double[] fSum   = new double[total]; double[] bSum   = new double[total];
+
+            ComputeTemporalField(seq, 2, 1, wall, 1, -4,-0.5,-0.5, 2,5,1,1, 50,360, 0, fUnion, bUnion);
+            ComputeTemporalField(seq, 2, 1, wall, 1, -4,-0.5,-0.5, 2,5,1,1, 50,360, 1, fIsect, bIsect);
+            ComputeTemporalField(seq, 2, 1, wall, 1, -4,-0.5,-0.5, 2,5,1,1, 50,360, 2, fSum,   bSum);
+
+            Console.WriteLine($"  Union  : {string.Join(",", Array.ConvertAll(fUnion, v => v.ToString("F2")))}");
+            Console.WriteLine($"  Isect  : {string.Join(",", Array.ConvertAll(fIsect, v => v.ToString("F2")))}");
+            Console.WriteLine($"  Sum    : {string.Join(",", Array.ConvertAll(fSum,   v => v.ToString("F2")))}");
+            Console.WriteLine($"  Blind  : {string.Join(",", Array.ConvertAll(bUnion, v => v.ToString("F0")))}");
+
+            // Union = max_t: left voxels (x=-3,-1) seen in step0 → 1.0
+            //                right voxels (x=1,3,5) seen in step1 → 1.0
+            //                → all 5 = 1.0  (union of both coverages)
+            bool unionAllOnes = true;
+            for (int i = 0; i < 5; i++) if (Math.Abs(fUnion[i] - 1.0) > 0.05) { unionAllOnes = false; break; }
+            Check("Test C — Union: all 5 voxels visible (합집합)", unionAllOnes,
+                  $"union={string.Join(",", Array.ConvertAll(fUnion, v => v.ToString("F2")))}");
+
+            // Intersect = min_t: no voxel is visible at BOTH steps (wall blocks opposite side)
+            bool isectAllZero = true;
+            for (int i = 0; i < 5; i++) if (fIsect[i] > 0.05) { isectAllZero = false; break; }
+            Check("Test C — Intersect: no voxel always visible (교집합=∅)", isectAllZero,
+                  $"isect={string.Join(",", Array.ConvertAll(fIsect, v => v.ToString("F2")))}");
+
+            // Sum: each voxel seen exactly once → Sum = 1.0 (= 0.5 not possible since nObs=1 each step)
+            // Actually each step has 1 observer. Voxels on left: seen in step0 (vis=1.0) not step1 → sum=1.0
+            // Voxels on right: not seen step0, seen step1 → sum=1.0
+            bool sumAllOnes = true;
+            for (int i = 0; i < 5; i++) if (Math.Abs(fSum[i] - 1.0) > 0.05) { sumAllOnes = false; break; }
+            Check("Test C — Sum: each voxel hit exactly once (Σ=1.0)", sumAllOnes,
+                  $"sum={string.Join(",", Array.ConvertAll(fSum, v => v.ToString("F2")))}");
+
+            // LongestBlind: left voxels were blind at step1, right at step0 → maxBlind=1 for all
+            bool blindCorrect = true;
+            for (int i = 0; i < 5; i++) if (Math.Abs(bUnion[i] - 1.0) > 0.5) { blindCorrect = false; break; }
+            Check("Test C — LongestBlind=1 for all voxels (1 step each blind)", blindCorrect,
+                  $"blind={string.Join(",", Array.ConvertAll(bUnion, v => v.ToString("F0")))}");
+        }
+
+        // ── Test C2: no wall — all voxels seen at every step ─────────────────
+        Console.WriteLine("\n[Test C2] Same 2-step move, NO wall — Union=1, Intersect=1, Sum=2");
+        {
+            double[] seq  = { -5,0,0,   5,0,0 };
+            int total = 5;
+            double[] fU = new double[total]; double[] bU = new double[total];
+            double[] fI = new double[total]; double[] bI = new double[total];
+            double[] fS = new double[total]; double[] bS = new double[total];
+            ComputeTemporalField(seq, 2, 1, null, 0, -4,-0.5,-0.5, 2,5,1,1, 50,360, 0, fU, bU);
+            ComputeTemporalField(seq, 2, 1, null, 0, -4,-0.5,-0.5, 2,5,1,1, 50,360, 1, fI, bI);
+            ComputeTemporalField(seq, 2, 1, null, 0, -4,-0.5,-0.5, 2,5,1,1, 50,360, 2, fS, bS);
+
+            bool uOk = true, iOk = true, sOk = true;
+            for (int i = 0; i < 5; i++) {
+                if (Math.Abs(fU[i]-1.0)>0.05) uOk=false;
+                if (Math.Abs(fI[i]-1.0)>0.05) iOk=false;
+                if (Math.Abs(fS[i]-2.0)>0.05) sOk=false;
+            }
+            Check("Test C2 — Union=1.0 (no wall)", uOk);
+            Check("Test C2 — Intersect=1.0 (seen at every step)", iOk);
+            Check("Test C2 — Sum=2.0 (2 steps × vis=1)", sOk,
+                  $"sum[0]={fS[0]:F2}");
         }
 
         // ── Summary ────────────────────────────────────────────────────────────

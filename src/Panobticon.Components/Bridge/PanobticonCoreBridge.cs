@@ -50,6 +50,17 @@ namespace Panobticon.Components
         [DllImport("PanobticonCore.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern int PanobticonPing();
 
+        [DllImport("PanobticonCore.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern void ComputeTemporalField(
+            double[] observerSeq, int nSteps, int nObs,
+            double[] obstacleTris, int nTri,
+            double originX, double originY, double originZ,
+            double cellSize, int nx, int ny, int nz,
+            double maxRange, double fovDeg,
+            int mode,
+            [Out] double[] outField,
+            [Out] double[] outBlind);
+
         // observers  : flat [x0,y0,z0, ...] length = nObs*3
         // obstacleTris: flat [v0x,v0y,v0z, v1x,v1y,v1z, v2x,v2y,v2z, ...] length = nTri*9
         // outField   : caller-allocated, length = nx*ny*nz
@@ -63,6 +74,40 @@ namespace Panobticon.Components
             [Out] double[] outField);
 
         // ── Public API ────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// Temporal overlay: accumulate visibility field over nSteps observer snapshots.
+        /// observerSeq: flat [nSteps * nObs * 3].
+        /// mode: 0=Union, 1=Intersect, 2=Sum, 3=Product.
+        /// Returns (outField, outBlind), both length nx*ny*nz.
+        /// </summary>
+        public static (double[] field, double[] blind) CallComputeTemporalField(
+            double[] observerSeq, int nSteps, int nObs,
+            double[] obstacleTris, int nTri,
+            double originX, double originY, double originZ,
+            double cellSize, int nx, int ny, int nz,
+            double maxRange, int mode)
+        {
+            int total = nx * ny * nz;
+            var field = new double[total];
+            var blind = new double[total];
+            try
+            {
+                ComputeTemporalField(
+                    observerSeq, nSteps, nObs,
+                    obstacleTris ?? new double[0], nTri,
+                    originX, originY, originZ,
+                    cellSize, nx, ny, nz,
+                    maxRange, 360.0, mode,
+                    field, blind);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("ComputeTemporalField P/Invoke: " + ex.Message);
+            }
+            return (field, blind);
+        }
+
         public static double[] CallComputeVisibilityField(
             double[] observers, int nObs,
             double[] obstacleTris, int nTri,

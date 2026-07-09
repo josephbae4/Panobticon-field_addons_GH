@@ -18,5 +18,20 @@ PANO_API void ComputeVisibilityField(
     double maxRange, double fovDeg,
     double* outField);
 
+// Temporal overlay: accumulate visibility over nSteps snapshots.
+// observerSeq : flat [nSteps * nObs * 3] — nObs observers per time step
+// mode        : 0=Union(max_t), 1=Intersect(min_t), 2=Sum(Σ), 3=Product(Π(1+v)-1)
+// outField    : [nx*ny*nz] accumulated result, caller-allocated
+// outBlind    : [nx*ny*nz] longest consecutive blind streak (in steps), caller-allocated
+PANO_API void ComputeTemporalField(
+    const double* observerSeq, int nSteps, int nObs,
+    const double* obstacleTris, int nTri,
+    double originX, double originY, double originZ,
+    double cellSize, int nx, int ny, int nz,
+    double maxRange, double fovDeg,
+    int mode,
+    double* outField,
+    double* outBlind);
+
 // Ping: returns 42 — used for DLL load sanity check
 PANO_API int PanobticonPing();

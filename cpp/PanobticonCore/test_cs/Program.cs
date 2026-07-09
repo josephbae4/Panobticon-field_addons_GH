@@ -431,6 +431,73 @@ class Program
             Check("Test F4 — peak=1.0", Math.Abs(peak - 1.0) < 1e-9, $"peak={peak:F3}");
         }
 
+        // ── Phase 6: LOD & Correlation (pure math) ───────────────────────────
+        Console.WriteLine("\n[Phase 6 — LOD preview & Isovist correlation (pure math)]");
+
+        // Test G: LOD factor reduces effective N (integer division, no rounding)
+        {
+            int N = 10, lod = 2;
+            int effectiveN = Math.Max(1, N / lod);   // integer division
+            Check("Test G — LOD=2: effectiveN=5", effectiveN == 5,
+                  $"effectiveN={effectiveN}");
+
+            lod = 4;
+            effectiveN = Math.Max(1, N / lod);        // 10/4 = 2
+            Check("Test G — LOD=4: effectiveN=2 (10/4 integer)", effectiveN == 2,
+                  $"effectiveN={effectiveN}");
+
+            lod = 1;
+            effectiveN = Math.Max(1, N / lod);
+            Check("Test G — LOD=1 keeps full N=10", effectiveN == 10, $"effectiveN={effectiveN}");
+
+            // LOD must never produce 0 voxels
+            N = 1; lod = 100;
+            effectiveN = Math.Max(1, N / lod);
+            Check("Test G — LOD>N clamps to 1", effectiveN >= 1, $"effectiveN={effectiveN}");
+        }
+
+        // Test G2: Pearson r = 1 for perfectly correlated lists
+        {
+            // x = [0,1,2,3,4], y = [0,2,4,6,8] → perfect linear correlation
+            var x = new double[] { 0, 1, 2, 3, 4 };
+            var y = new double[] { 0, 2, 4, 6, 8 };
+            double mx = 2, my = 4;
+            double sxy = 0, sxx = 0, syy = 0;
+            for (int i = 0; i < x.Length; i++)
+            {
+                double dx = x[i] - mx, dy = y[i] - my;
+                sxy += dx * dy; sxx += dx * dx; syy += dy * dy;
+            }
+            double r = sxy / Math.Sqrt(sxx * syy);
+            Check("Test G2 — perfect correlation r=1", Math.Abs(r - 1.0) < 1e-9, $"r={r:F6}");
+        }
+
+        // Test G3: Pearson r = 0 for uncorrelated (orthogonal) lists
+        {
+            // x = [-2,-1,0,1,2], y = [4,1,0,1,4] (symmetric, mean subtracted x pairs with y²)
+            var x = new double[] { -2, -1, 0, 1, 2 };
+            var y = new double[] {  4,  1, 0, 1, 4 };
+            double mx = 0, my = 2;
+            double sxy = 0, sxx = 0, syy = 0;
+            for (int i = 0; i < x.Length; i++)
+            {
+                double dx = x[i] - mx, dy = y[i] - my;
+                sxy += dx * dy; sxx += dx * dx; syy += dy * dy;
+            }
+            double r = sxy / Math.Sqrt(sxx * syy);
+            Check("Test G3 — zero correlation r=0 (uncorrelated)", Math.Abs(r) < 1e-9, $"r={r:F6}");
+        }
+
+        // Test G4: LOD reduces total voxel count (NxNxN vs effectiveN^3)
+        {
+            int N = 6, lod = 2;
+            int effN = Math.Max(1, (int)Math.Round((double)N / lod));
+            int fullVoxels    = N * N * N;
+            int previewVoxels = effN * effN * effN;
+            Check("Test G4 — LOD=2 reduces voxel count 8x", previewVoxels == fullVoxels / 8,
+                  $"full={fullVoxels} preview={previewVoxels}");
+        }
+
         // ── Summary ────────────────────────────────────────────────────────────
         Console.WriteLine($"\n=== Results: {pass} passed, {fail} failed ===");
         Environment.Exit(fail > 0 ? 1 : 0);

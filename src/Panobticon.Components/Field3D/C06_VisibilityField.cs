@@ -50,6 +50,7 @@ namespace Panobticon.Components
             p.AddNumberParameter("MaxRange",  "R",    "Maximum visibility range.",                     GH_ParamAccess.item, 30.0);
             p.AddIntegerParameter("RayCount", "RC",   "Ray count per observer for Line/Surface modes.",GH_ParamAccess.item, 360);
             p.AddNumberParameter("Threshold", "Th",   "Iso-value threshold for Volume voxel mesh.",    GH_ParamAccess.item, 0.1);
+            p.AddIntegerParameter("LodFactor","LOD",  "Preview LOD: N is divided by this (1=full, 2=half, 4=quarter). Point/Volume only.", GH_ParamAccess.item, 1);
             p[1].Optional = true;
             p[2].Optional = true;
             p[3].Optional = true;
@@ -57,6 +58,7 @@ namespace Panobticon.Components
             p[5].Optional = true;
             p[6].Optional = true;
             p[7].Optional = true;
+            p[8].Optional = true;
         }
 
         protected override void RegisterOutputParams(GH_OutputParamManager p)
@@ -81,6 +83,7 @@ namespace Panobticon.Components
             double maxRange = 30.0;
             int rayCount = 360;
             double threshold = 0.1;
+            int lodFactor = 1;
 
             if (!DA.GetDataList(0, observers) || observers.Count == 0) return;
             DA.GetDataList(1, obstaclesGoo);
@@ -90,11 +93,18 @@ namespace Panobticon.Components
             DA.GetData(5, ref maxRange);
             DA.GetData(6, ref rayCount);
             DA.GetData(7, ref threshold);
+            DA.GetData(8, ref lodFactor);
 
             if (cellSize <= 0) cellSize = 1.0;
             if (n < 1) n = 1;
             if (maxRange <= 0) maxRange = 10.0;
             if (rayCount < 4) rayCount = 4;
+            if (lodFactor < 1) lodFactor = 1;
+
+            int effectiveN = Math.Max(1, n / lodFactor);
+            if (lodFactor > 1)
+                AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
+                    $"Preview LOD {lodFactor}: N {n}→{effectiveN}. Set LodFactor=1 for full resolution.");
 
             var obstacles = AsymUtil.ToGeometry(obstaclesGoo);
 
@@ -108,10 +118,10 @@ namespace Panobticon.Components
 
             switch (Mode)
             {
-                case 0: SolvePoint(DA, observers, obstacles, origin, cellSize, n, maxRange); break;
+                case 0: SolvePoint(DA, observers, obstacles, origin, cellSize, effectiveN, maxRange); break;
                 case 1: SolveLine(DA, observers, obstacles, maxRange, rayCount); break;
                 case 2: SolveSurface(DA, observers, obstacles, maxRange, rayCount); break;
-                case 3: SolveVolume(DA, observers, obstacles, origin, cellSize, n, maxRange, threshold); break;
+                case 3: SolveVolume(DA, observers, obstacles, origin, cellSize, effectiveN, maxRange, threshold); break;
             }
         }
 

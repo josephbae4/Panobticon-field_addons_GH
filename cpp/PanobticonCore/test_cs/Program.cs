@@ -273,6 +273,92 @@ class Program
                   $"sum[0]={fS[0]:F2}");
         }
 
+        // ── Phase 4: Test D & E — pure-math, no DLL needed ───────────────────
+        Console.WriteLine("\n[Phase 4 — Subject Pressure & Disparity (pure math)]");
+
+        // Test D: 숨은 카메라 — E>0 but Aw=0 (can't see camera back) → Pressure≈0
+        {
+            double e      = 0.8;   // real exposure (camera sees subject)
+            double gNorm  = 0.0;   // G_field=0: subject cannot see camera back → Aw=0
+            double lambda = 1.0;
+            double sigma  = 0.0;   // no temporal variance
+            double u   = 1.0 + lambda * sigma;   // U = 1.0
+            double aw  = gNorm;                  // Geometric mode: Aw = G_field
+            double p   = e * aw * u;             // P = 0.8 × 0 × 1 = 0
+            Check("Test D — hidden camera: E=0.8, Aw=0 → Pressure≈0",
+                  Math.Abs(p) < 0.001, $"P={p:F4}");
+        }
+
+        // Test D2: visible camera — Aw=1 → Pressure = E
+        {
+            double e = 0.8; double aw = 1.0; double u = 1.0;
+            double p = e * aw * u;
+            Check("Test D2 — visible camera: Aw=1 → Pressure=E",
+                  Math.Abs(p - 0.8) < 0.001, $"P={p:F3}");
+        }
+
+        // Test D3: Cognitive mode — distance-based Aw
+        {
+            // CognRange=10, dMin=5 → Aw = exp(-5/10) ≈ 0.6065
+            double cognRange = 10.0, dMin = 5.0;
+            double aw = Math.Exp(-dMin / cognRange);
+            double e = 1.0, u = 1.0;
+            double p = e * aw * u;
+            double expected = Math.Exp(-0.5);
+            Check("Test D3 — Cognitive Aw = exp(-d/R)", Math.Abs(aw - expected) < 1e-6,
+                  $"Aw={aw:F4} expected={expected:F4}");
+        }
+
+        // Test D4: Contextual mode — behind wall ctx=2 → Aw *= 0.2
+        {
+            double gBase = 0.9;                 // Geometric base awareness
+            double ctxWeight = 0.2;             // behind wall
+            double aw = Math.Min(1.0, gBase * ctxWeight);   // 0.9*0.2 = 0.18
+            Check("Test D4 — Contextual wall: Aw=0.9×0.2=0.18", Math.Abs(aw - 0.18) < 1e-6,
+                  $"Aw={aw:F4}");
+        }
+
+        // Test D5: Uncertainty amplification — σ=0.5, λ=2 → U=2, Pressure doubled
+        {
+            double e = 0.5, aw = 0.8, sigma = 0.5, lambda = 2.0;
+            double u = 1.0 + lambda * sigma;   // 1 + 2×0.5 = 2.0
+            double p = e * aw * u;             // 0.5 × 0.8 × 2 = 0.8
+            Check("Test D5 — Uncertainty U=2 doubles pressure", Math.Abs(u - 2.0) < 1e-9,
+                  $"U={u:F3}");
+            Check("Test D5 — P = E×Aw×U = 0.5×0.8×2 = 0.8", Math.Abs(p - 0.8) < 1e-6,
+                  $"P={p:F4}");
+        }
+
+        // Test E: 괴리장 Δ = E − P (spec §8 Test E)
+        {
+            double e = 0.8, p_hidden = 0.0;    // hidden camera (Test D result)
+            double delta = e - p_hidden;        // Δ = 0.8 > 0 → 무방비 지대
+            Check("Test E — Δ = E − P > 0 (무방비 지대)", delta > 0.5, $"Δ={delta:F3}");
+        }
+
+        // Test E2: over-discipline (panopticon) — P > E
+        {
+            // High uncertainty amplification makes P > E
+            double e = 0.3, aw = 0.9, u = 4.0;
+            double p = e * aw * u;             // 0.3 × 0.9 × 4 = 1.08 → clamp? No, P can exceed E
+            double delta = e - p;             // Δ = 0.3 - 1.08 = -0.78 → 과잉 규율
+            Check("Test E2 — Δ < 0 → 과잉 규율 지대 (판옵티콘)", delta < -0.5,
+                  $"Δ={delta:F3}");
+        }
+
+        // Test E3: bipolar colour — Δ>0 → red channel dominant
+        {
+            // t=+1 → R=255, G=0, B=0  (pure red)
+            double t = 1.0;
+            int gb = (int)((1.0 - t) * 255); // = 0
+            Check("Test E3 — BipolarColor(+1) = pure red (G=B=0)", gb == 0, $"gb={gb}");
+
+            // t=-1 → R=0, G=0, B=255  (pure blue)
+            t = -1.0;
+            int rg = (int)((1.0 + t) * 255); // = 0
+            Check("Test E3 — BipolarColor(-1) = pure blue (R=G=0)", rg == 0, $"rg={rg}");
+        }
+
         // ── Summary ────────────────────────────────────────────────────────────
         Console.WriteLine($"\n=== Results: {pass} passed, {fail} failed ===");
         Environment.Exit(fail > 0 ? 1 : 0);

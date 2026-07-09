@@ -359,6 +359,78 @@ class Program
             Check("Test E3 — BipolarColor(-1) = pure blue (R=G=0)", rg == 0, $"rg={rg}");
         }
 
+        // ── Phase 5: Field Asymmetry (pure math) ─────────────────────────────
+        Console.WriteLine("\n[Phase 5 — Field Asymmetry A(x)=E_field-G_field (pure math)]");
+
+        // Simulate BR_VisibilityField as double[] arrays (4 voxels)
+        int voxN = 4;
+
+        // Test F: E all 1, G all 0 → A all 1.0 (fully panoptic field)
+        {
+            double[] eArr = { 1.0, 1.0, 1.0, 1.0 };
+            double[] gArr = { 0.0, 0.0, 0.0, 0.0 };
+            double[] aArr = new double[voxN];
+            bool ok = true;
+            for (int vi = 0; vi < voxN; vi++) {
+                aArr[vi] = eArr[vi] - gArr[vi];
+                if (Math.Abs(aArr[vi] - 1.0) > 1e-9) ok = false;
+            }
+            Check("Test F — E=1,G=0 → A(x)=1.0 (panoptic)", ok, $"A[0]={aArr[0]:F3}");
+        }
+
+        // Test F2: E all 0, G all 1 → A all -1.0 (pure observer field)
+        {
+            double[] eArr = { 0.0, 0.0, 0.0, 0.0 };
+            double[] gArr = { 1.0, 1.0, 1.0, 1.0 };
+            double[] aArr = new double[voxN];
+            bool ok = true;
+            for (int vi = 0; vi < voxN; vi++) {
+                aArr[vi] = eArr[vi] - gArr[vi];
+                if (Math.Abs(aArr[vi] - (-1.0)) > 1e-9) ok = false;
+            }
+            Check("Test F2 — E=0,G=1 → A(x)=-1.0 (watcher)", ok, $"A[0]={aArr[0]:F3}");
+        }
+
+        // Test F3: E == G (balanced field) → A all 0, spatial std=0
+        {
+            double[] eArr = { 0.3, 0.7, 0.5, 0.9 };
+            double[] gArr = { 0.3, 0.7, 0.5, 0.9 };
+            double[] aArr = new double[voxN];
+            bool ok = true;
+            double sum = 0;
+            for (int vi = 0; vi < voxN; vi++) {
+                aArr[vi] = eArr[vi] - gArr[vi];
+                sum += aArr[vi];
+                if (Math.Abs(aArr[vi]) > 1e-9) ok = false;
+            }
+            double mean = sum / voxN;
+            Check("Test F3 — balanced E=G → A(x)=0 everywhere", ok, $"A[0]={aArr[0]:F6}");
+            Check("Test F3 — mean A=0", Math.Abs(mean) < 1e-9, $"mean={mean:F6}");
+        }
+
+        // Test F4: DynamicAsymmetry field mode stats
+        //   E=[1,0,1,0], G=[0,0,1,1] → A=[1,0,0,-1]
+        //   mean=0, std=sqrt(0.5)≈0.707, peak=1
+        {
+            double[] eArr = { 1.0, 0.0, 1.0, 0.0 };
+            double[] gArr = { 0.0, 0.0, 1.0, 1.0 };
+            double[] aArr = new double[voxN];
+            double sum = 0, sumSq = 0, peak = double.NegativeInfinity;
+            for (int vi = 0; vi < voxN; vi++) {
+                aArr[vi] = eArr[vi] - gArr[vi];
+                sum   += aArr[vi];
+                sumSq += aArr[vi] * aArr[vi];
+                if (aArr[vi] > peak) peak = aArr[vi];
+            }
+            double mean = sum / voxN;
+            double vol  = Math.Sqrt(Math.Max(0.0, sumSq / voxN - mean * mean));
+            double expectedVol = Math.Sqrt(0.5);
+            Check("Test F4 — mean A=0 (mixed field)", Math.Abs(mean) < 1e-9, $"mean={mean:F4}");
+            Check("Test F4 — spatial vol≈0.707", Math.Abs(vol - expectedVol) < 1e-6,
+                  $"vol={vol:F4} expected={expectedVol:F4}");
+            Check("Test F4 — peak=1.0", Math.Abs(peak - 1.0) < 1e-9, $"peak={peak:F3}");
+        }
+
         // ── Summary ────────────────────────────────────────────────────────────
         Console.WriteLine($"\n=== Results: {pass} passed, {fail} failed ===");
         Environment.Exit(fail > 0 ? 1 : 0);

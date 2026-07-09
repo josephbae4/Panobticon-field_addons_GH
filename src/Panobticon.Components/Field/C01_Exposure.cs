@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Grasshopper.Kernel;
+using Grasshopper.Kernel.Types;
 using Rhino.Geometry;
 using Panobticon.Core;
 
@@ -20,15 +21,14 @@ namespace Panobticon.Components
 
         protected override void RegisterInputParams(GH_InputParamManager p)
         {
-            p.AddPointParameter("Points", "P", "Analysis points.", GH_ParamAccess.list);
-            p.AddPointParameter("Observers", "O", "Observer (CCTV) positions.", GH_ParamAccess.list);
-            p.AddVectorParameter("Directions", "D", "Observer look directions (optional; omni if empty).", GH_ParamAccess.list);
-            p.AddGeometryParameter("Obstacles", "X", "Occluding geometry (optional).", GH_ParamAccess.list);
-            p.AddNumberParameter("Range", "R", "Observer sight range.", GH_ParamAccess.item, 30.0);
-            p.AddNumberParameter("Beta", "B", "Distance decay coefficient.", GH_ParamAccess.item, 1.5);
-            p.AddNumberParameter("FOV", "F", "Observer field-of-view full angle (deg). 360 = omni.", GH_ParamAccess.item, 360.0);
+            p.AddPointParameter("Points",     "P", "Analysis points.",                               GH_ParamAccess.list);
+            p.AddPointParameter("Observers",  "O", "Observer (CCTV) positions.",                     GH_ParamAccess.list);
+            p.AddVectorParameter("Directions","D", "Observer look directions (optional; omni if empty).", GH_ParamAccess.list);
+            p.AddGeometryParameter("Obstacles","X","Occluding geometry (optional).",                 GH_ParamAccess.list);
+            p.AddGenericParameter("Settings", "S", "Panobticon settings (optional, else default).",  GH_ParamAccess.item);
             p[2].Optional = true;
             p[3].Optional = true;
+            p[4].Optional = true;
         }
 
         protected override void RegisterOutputParams(GH_OutputParamManager p)
@@ -42,18 +42,19 @@ namespace Panobticon.Components
             var obs = new List<Point3d>();
             var dirs = new List<Vector3d>();
             var obstaclesRaw = new List<IGH_Goo>();
-            double range = 30.0, beta = 1.5, fov = 360.0;
+            GH_PanobticonSettings sg = null;
 
             if (!DA.GetDataList(0, pts)) return;
             if (!DA.GetDataList(1, obs)) return;
             DA.GetDataList(2, dirs);
             DA.GetDataList(3, obstaclesRaw);
-            DA.GetData(4, ref range);
-            DA.GetData(5, ref beta);
-            DA.GetData(6, ref fov);
+            DA.GetData(4, ref sg);
+            var S = sg?.Value ?? Panobticon.Core.BR_PanobticonSettings.Default;
+            double range = S.Range, beta = S.Beta, fov = S.FOV;
             if (range <= 0) range = 30.0;
 
             var obstacles = AsymUtil.ToGeometry(obstaclesRaw);
+            var accel = Panobticon.Core.BR_SpatialAccelerator.GetOrCreate(obstacles);
             double halfFov = Math.Max(0.0, Math.Min(360.0, fov)) * 0.5 * Math.PI / 180.0;
             bool useFov = fov < 359.999 && dirs.Count == obs.Count && dirs.Count > 0;
 
@@ -71,17 +72,17 @@ namespace Panobticon.Components
 
                     if (useFov)
                     {
-                        Vector3d look = dirs[j]; 
+                        Vector3d look = dirs[j];
                         if (look.Length > 1e-9)
                         {
-                            look.Unitize(); 
+                            look.Unitize();
                             Vector3d tp = toP; tp.Unitize();
                             double ang = Math.Acos(Math.Max(-1.0, Math.Min(1.0, look * tp)));
                             if (ang > halfFov) continue; // outside observer FOV cone
                         }
                     }
 
-                    double vis = AsymUtil.Visibility(obs[j], pts[i], obstacles);
+                    double vis = AsymUtil.Visibility(obs[j], pts[i], obstacles, accel);
                     if (vis <= 0.0) continue;
 
                     s += vis * Math.Exp(-beta * d / range);

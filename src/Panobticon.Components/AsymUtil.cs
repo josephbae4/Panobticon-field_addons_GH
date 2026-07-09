@@ -1,15 +1,20 @@
 using System;
 using System.Collections.Generic;
+using Grasshopper.Kernel;
 using Grasshopper.Kernel.Types;
 using Rhino.Geometry;
 using Rhino.Geometry.Intersect;
+using Panobticon.Core;
 
 namespace Panobticon.Components
 {
     /// <summary>Shared helpers for the asymmetry (Exposure / Gaze) components.</summary>
     internal static class AsymUtil
     {
-        /// <summary>Unwrap GH geometry goo into a flat GeometryBase list (Brep/Mesh/Surface).</summary>
+        /// <summary>
+        /// Unwrap GH geometry goo into a flat GeometryBase list (Brep or Mesh).
+        /// Uses only IGH_Goo.CastTo so no assumptions about concrete goo value types are made.
+        /// </summary>
         public static List<GeometryBase> ToGeometry(List<IGH_Goo> goos)
         {
             var list = new List<GeometryBase>();
@@ -17,23 +22,38 @@ namespace Panobticon.Components
             foreach (var g in goos)
             {
                 if (g == null) continue;
-                GeometryBase geo = null;
-                if (g is GH_Brep gb) geo = gb.Value;
-                else if (g is GH_Mesh gm) geo = gm.Value;
-                else if (g is GH_Surface gs && gs.Value != null) geo = gs.Value.ToBrep();
-                else { var gen = g as IGH_GeometricGoo; if (gen != null) geo = GH_Convert.ToGeometryBase(g); }
-                if (geo != null) list.Add(geo);
+
+                Brep b = null;
+                Mesh m = null;
+                Surface s = null;
+
+                if (g.CastTo<Brep>(out b) && b != null)
+                {
+                    list.Add(b);
+                }
+                else if (g.CastTo<Surface>(out s) && s != null)
+                {
+                    Brep sb = Brep.CreateFromSurface(s);
+                    if (sb != null) list.Add(sb);
+                }
+                else if (g.CastTo<Mesh>(out m) && m != null)
+                {
+                    list.Add(m);
+                }
             }
             return list;
         }
 
         /// <summary>
-        /// Binary line-of-sight: 1.0 if a clear, 0.0 if blocked by any obstacle.
+        /// Binary line-of-sight: 1.0 if clear, 0.0 if blocked by any obstacle.
         /// Pulls the endpoint back slightly to avoid false self-hits on surfaces.
+        /// Pass accel to restrict checks to nearby-bucket candidates only.
         /// </summary>
-        public static double Visibility(Point3d a, Point3d b, List<GeometryBase> obstacles)
+        public static double Visibility(Point3d a, Point3d b, List<GeometryBase> obstacles,
+            BR_SpatialAccelerator accel = null)
         {
             if (obstacles == null || obstacles.Count == 0) return 1.0;
+            var candidates = accel != null ? accel.Query(a, b) : obstacles;
             Vector3d dir = b - a;
             double len = dir.Length;
             if (len < 1e-6) return 1.0;
@@ -42,7 +62,7 @@ namespace Panobticon.Components
             var line = new Line(a, safeB);
             var curve = line.ToNurbsCurve();
 
-            foreach (var geo in obstacles)
+            foreach (var geo in candidates)
             {
                 if (geo is Brep brep)
                 {

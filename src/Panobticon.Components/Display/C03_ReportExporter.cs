@@ -1,0 +1,232 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using Grasshopper.Kernel;
+using Rhino.Geometry;
+
+namespace Panobticon.Components
+{
+    /// <summary>
+    /// 분석 결과를 발표/논문용 PNG 한 장으로 출력.
+    /// HUD의 통계표 + 히스토그램 로직을 System.Drawing.Bitmap 캔버스로 재사용.
+    /// </summary>
+    public class C03_ReportExporter : GH_Component
+    {
+        public C03_ReportExporter()
+          : base("Report Exporter", "Report",
+                 "Export analysis results as a PNG report image (title, stats table, histogram).",
+                 "PANOBTICON FIELD", "3_Display") { }
+
+        protected override void RegisterInputParams(GH_InputParamManager p)
+        {
+            p.AddTextParameter("Title",      "T",  "Report title text.",                              GH_ParamAccess.item, "PANOBTICON Field Report");
+            p.AddPointParameter("Points",    "P",  "Analysis points.",                               GH_ParamAccess.list);
+            p.AddNumberParameter("Values",   "V",  "Value per point.",                               GH_ParamAccess.list);
+            p.AddTextParameter("Stats",      "St", "Stats string from DisplayConductor (optional).", GH_ParamAccess.item);
+            p.AddTextParameter("Image Path", "I",  "Output .png file path.",                         GH_ParamAccess.item, "report.png");
+            p.AddIntegerParameter("Width",   "W",  "Image width in pixels.",                         GH_ParamAccess.item, 1200);
+            p.AddIntegerParameter("Height",  "H",  "Image height in pixels.",                        GH_ParamAccess.item, 900);
+            p.AddIntegerParameter("Bins",    "B",  "Histogram bin count.",                           GH_ParamAccess.item, 12);
+            p.AddBooleanParameter("Export",  "E",  "Set True to trigger file write.",                GH_ParamAccess.item, false);
+            p[3].Optional = true;
+        }
+
+        protected override void RegisterOutputParams(GH_OutputParamManager p)
+        {
+            p.AddTextParameter("Report Path", "P", "Path of saved PNG.",  GH_ParamAccess.item);
+            p.AddBooleanParameter("Success",  "S", "True if file saved.", GH_ParamAccess.item);
+        }
+
+        protected override void SolveInstance(IGH_DataAccess DA)
+        {
+            string title = "PANOBTICON Field Report";
+            var pts       = new List<Point3d>();
+            var vals      = new List<double>();
+            string statsIn = null;
+            string imgPath = "report.png";
+            int W = 1200, H = 900, bins = 12;
+            bool export = false;
+
+            if (!DA.GetData(0, ref title)) title = "PANOBTICON Field Report";
+            if (!DA.GetDataList(1, pts)) return;
+            if (!DA.GetDataList(2, vals)) return;
+            DA.GetData(3, ref statsIn);
+            DA.GetData(4, ref imgPath);
+            DA.GetData(5, ref W);
+            DA.GetData(6, ref H);
+            DA.GetData(7, ref bins);
+            DA.GetData(8, ref export);
+
+            if (!export) { DA.SetData(0, imgPath); DA.SetData(1, false); return; }
+            if (W < 100) W = 100; if (H < 100) H = 100; if (bins < 1) bins = 1;
+
+            int n = Math.Min(pts.Count, vals.Count);
+            if (n == 0) { DA.SetData(0, imgPath); DA.SetData(1, false); return; }
+
+            double vMin = double.MaxValue, vMax = double.MinValue, sum = 0, sumSq = 0;
+            for (int i = 0; i < n; i++)
+            {
+                double v = vals[i];
+                if (v < vMin) vMin = v; if (v > vMax) vMax = v;
+                sum += v; sumSq += v * v;
+            }
+            double mean = sum / n;
+            double std  = Math.Sqrt(Math.Max(0, sumSq / n - mean * mean));
+            int[] hist = C03_DisplayConductor.ComputeHistogram(vals, n, vMin, vMax, bins);
+
+            bool ok = false;
+            try
+            {
+                using (var bmp = new Bitmap(W, H))
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(Color.FromArgb(30, 30, 30));
+
+                    // ── 제목 ──
+                    using (var titleFont = new Font("Arial", 18f, FontStyle.Bold))
+                    using (var brush = new SolidBrush(Color.White))
+                        g.DrawString(title, titleFont, brush, new PointF(20, 16));
+
+                    // ── 산점도 (좌측) ──
+                    DrawScatter(g, pts, vals, vMin, vMax, n, 20, 60, W / 2 - 30, H - 120);
+
+                    // ── 통계표 (우상단) ──
+                    DrawStatsTable(g, mean, vMax, vMin, std, n, W / 2 + 10, 60);
+
+                    // ── 히스토그램 (우하단) ──
+                    DrawHistogram(g, hist, vMin, vMax, W / 2 + 10, H / 2, W / 2 - 20, H / 2 - 40);
+
+                    // ── 하단 각주 ──
+                    using (var smallFont = new Font("Arial", 8f))
+                    using (var greyBrush = new SolidBrush(Color.FromArgb(160, 160, 160)))
+                        g.DrawString("Generated by PANOBTICON FIELD v2.0  |  " + DateTime.Now.ToString("yyyy-MM-dd"),
+                            smallFont, greyBrush, new PointF(20, H - 20));
+
+                    string dir = Path.GetDirectoryName(imgPath);
+                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                    bmp.Save(imgPath, ImageFormat.Png);
+                    ok = true;
+
+                    // ── CSV 사이드카 ──
+                    string csvPath = Path.ChangeExtension(imgPath, ".csv");
+                    using (var sw = new StreamWriter(csvPath, false, System.Text.Encoding.UTF8))
+                    {
+                        sw.WriteLine("x,y,z,value");
+                        for (int i = 0; i < n; i++)
+                            sw.WriteLine($"{pts[i].X:F3},{pts[i].Y:F3},{pts[i].Z:F3},{vals[i]:F6}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Export failed: " + ex.Message);
+            }
+
+            DA.SetData(0, imgPath);
+            DA.SetData(1, ok);
+        }
+
+        private static void DrawScatter(Graphics g, List<Point3d> pts, List<double> vals,
+            double vMin, double vMax, int n, int ox, int oy, int w, int h)
+        {
+            if (w < 10 || h < 10) return;
+            // bounding box of points
+            double pxMin = double.MaxValue, pxMax = double.MinValue;
+            double pyMin = double.MaxValue, pyMax = double.MinValue;
+            for (int i = 0; i < n; i++)
+            {
+                if (pts[i].X < pxMin) pxMin = pts[i].X;
+                if (pts[i].X > pxMax) pxMax = pts[i].X;
+                if (pts[i].Y < pyMin) pyMin = pts[i].Y;
+                if (pts[i].Y > pyMax) pyMax = pts[i].Y;
+            }
+            double rangeV = vMax - vMin < 1e-12 ? 1.0 : vMax - vMin;
+            double scaleX = pxMax - pxMin < 1e-9 ? 1.0 : w / (pxMax - pxMin);
+            double scaleY = pyMax - pyMin < 1e-9 ? 1.0 : h / (pyMax - pyMin);
+            double scale  = Math.Min(scaleX, scaleY);
+
+            g.DrawRectangle(Pens.DimGray, ox - 1, oy - 1, w + 2, h + 2);
+            for (int i = 0; i < n; i++)
+            {
+                double tx = (pts[i].X - pxMin) * scale;
+                double ty = h - (pts[i].Y - pyMin) * scale;
+                double t  = (vals[i] - vMin) / rangeV;
+                Color c   = LerpColor(Color.FromArgb(30, 60, 200), Color.FromArgb(220, 40, 40), t);
+                using (var br = new SolidBrush(c))
+                    g.FillEllipse(br, (float)(ox + tx - 2), (float)(oy + ty - 2), 4f, 4f);
+            }
+        }
+
+        private static void DrawStatsTable(Graphics g, double mean, double vMax, double vMin,
+            double std, int n, int ox, int oy)
+        {
+            var rows = new[]
+            {
+                ("Mean",  mean.ToString("F3")),
+                ("Max",   vMax.ToString("F3")),
+                ("Min",   vMin.ToString("F3")),
+                ("Std",   std.ToString("F3")),
+                ("N",     n.ToString())
+            };
+            int rowH = 22;
+            using (var bgBrush  = new SolidBrush(Color.FromArgb(50, 50, 50)))
+            using (var txtBrush = new SolidBrush(Color.White))
+            using (var hdrBrush = new SolidBrush(Color.FromArgb(80, 160, 200)))
+            using (var font     = new Font("Arial", 11f))
+            using (var hdrFont  = new Font("Arial", 12f, FontStyle.Bold))
+            {
+                g.FillRectangle(bgBrush, ox, oy, 200, rowH * (rows.Length + 1) + 10);
+                g.DrawString("Statistics", hdrFont, hdrBrush, ox + 6, oy + 4);
+                for (int i = 0; i < rows.Length; i++)
+                {
+                    int y = oy + rowH * (i + 1) + 6;
+                    g.DrawString(rows[i].Item1, font, hdrBrush, ox + 6, y);
+                    g.DrawString(rows[i].Item2, font, txtBrush, ox + 90, y);
+                }
+            }
+        }
+
+        private static void DrawHistogram(Graphics g, int[] hist, double vMin, double vMax,
+            int ox, int oy, int w, int h)
+        {
+            if (hist == null || hist.Length == 0 || w < 10 || h < 20) return;
+            int maxBin = 1;
+            foreach (int v in hist) if (v > maxBin) maxBin = v;
+
+            int bins = hist.Length;
+            float bw = (float)w / bins;
+            using (var lblFont = new Font("Arial", 8f))
+            using (var lblBrush = new SolidBrush(Color.LightGray))
+            using (var ttlBrush = new SolidBrush(Color.FromArgb(80, 160, 200)))
+            using (var ttlFont  = new Font("Arial", 12f, FontStyle.Bold))
+            {
+                g.DrawString("Distribution", ttlFont, ttlBrush, ox, oy - 24);
+                for (int b = 0; b < bins; b++)
+                {
+                    float bh = (float)((double)hist[b] / maxBin * (h - 20));
+                    double t = (b + 0.5) / bins;
+                    Color c = LerpColor(Color.FromArgb(30, 60, 200), Color.FromArgb(220, 40, 40), t);
+                    using (var br = new SolidBrush(c))
+                        g.FillRectangle(br, ox + b * bw + 1, oy + (h - 20) - bh, bw - 2, bh);
+                }
+                g.DrawString(vMin.ToString("F1"), lblFont, lblBrush, ox, oy + h - 18);
+                g.DrawString(vMax.ToString("F1"), lblFont, lblBrush, ox + w - 28, oy + h - 18);
+            }
+        }
+
+        private static Color LerpColor(Color a, Color b, double t)
+        {
+            t = t < 0 ? 0 : (t > 1 ? 1 : t);
+            return Color.FromArgb(
+                (int)(a.R + (b.R - a.R) * t),
+                (int)(a.G + (b.G - a.G) * t),
+                (int)(a.B + (b.B - a.B) * t));
+        }
+
+        public override GH_Exposure Exposure => GH_Exposure.primary;
+        protected override System.Drawing.Bitmap Icon => null;
+        public override Guid ComponentGuid => new Guid("9F5A000E-A5E2-4B11-9C77-0F1E2D3C510E");
+    }
+}

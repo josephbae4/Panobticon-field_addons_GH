@@ -99,7 +99,7 @@ namespace Panobticon.Components
         }
 
         public override GH_Exposure Exposure => GH_Exposure.primary;
-        protected override System.Drawing.Bitmap Icon => null; // TODO: IconLoader.Get("exposure_icon")
+        protected override System.Drawing.Bitmap Icon => IconLoader.Get("exposure_icon");
         public override Guid ComponentGuid => new Guid("9F5A0001-A5E2-4B11-9C77-0F1E2D3C5101");
     }
 }

@@ -293,7 +293,7 @@ namespace Panobticon.Components
         }
 
         public override GH_Exposure Exposure => GH_Exposure.primary;
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => IconLoader.Get("temporaloverlay_icon");
         public override Guid ComponentGuid => new Guid("9F5A0011-A5E2-4B11-9C77-0F1E2D3C5111");
     }
 }

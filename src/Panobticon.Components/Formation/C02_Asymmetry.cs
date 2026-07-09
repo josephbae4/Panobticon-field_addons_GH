@@ -154,7 +154,7 @@ namespace Panobticon.Components
         }
 
         public override GH_Exposure Exposure => GH_Exposure.secondary;
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => IconLoader.Get("asymmetry_icon");
         public override Guid ComponentGuid => new Guid("9F5A0003-A5E2-4B11-9C77-0F1E2D3C5103");
     }
 }

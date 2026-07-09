@@ -135,7 +135,7 @@ namespace Panobticon.Components
         }
 
         public override GH_Exposure Exposure => GH_Exposure.primary;
-        protected override System.Drawing.Bitmap Icon => null; // TODO: IconLoader.Get("gaze_icon")
+        protected override System.Drawing.Bitmap Icon => IconLoader.Get("gaze_icon");
         public override Guid ComponentGuid => new Guid("9F5A0002-A5E2-4B11-9C77-0F1E2D3C5102");
     }
 }

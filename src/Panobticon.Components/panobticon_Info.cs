@@ -7,7 +7,7 @@ namespace Panobticon.Components
     public class PanobticonInfo : GH_AssemblyInfo
     {
         public override string Name => "PANOBTICON FIELD";
-        public override Bitmap Icon => IconLoader.Get("PowerAnalyst"); // plugin tab icon
+        public override Bitmap Icon => IconLoader.Get("panobticon_icon"); // plugin tab icon
         public override string Description =>
             "Quantitative surveillance-exposure field simulation for privacy-aware generative design.";
         public override Guid Id => new Guid("7C1F0A4E-2B9D-4E11-9A77-0F1E2D3C0001");

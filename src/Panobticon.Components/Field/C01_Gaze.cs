@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using GH_IO.Serialization;
 using Grasshopper.Kernel;
+using Grasshopper.Kernel.Types;
 using Rhino.Geometry;
 using Panobticon.Core;
 
@@ -42,13 +43,12 @@ namespace Panobticon.Components
 
         protected override void RegisterInputParams(GH_InputParamManager p)
         {
-            p.AddPointParameter("Points", "P", "Analysis points.", GH_ParamAccess.list);
-            p.AddPointParameter("Observers", "O", "Observer (CCTV) positions.", GH_ParamAccess.list);
-            p.AddGeometryParameter("Obstacles", "X", "Occluding geometry (used by Geometric/Blend).", GH_ParamAccess.list);
-            p.AddNumberParameter("Range", "R", "Sight / awareness range.", GH_ParamAccess.item, 30.0);
-            p.AddNumberParameter("Obs Size", "S", "Observer apparent size (Geometric angular term).", GH_ParamAccess.item, 1.0);
-            p.AddNumberParameter("Alpha", "a", "Blend weight: 1=pure Geometric, 0=pure Cognitive (Blend mode only).", GH_ParamAccess.item, 0.5);
+            p.AddPointParameter("Points",    "P", "Analysis points.",                              GH_ParamAccess.list);
+            p.AddPointParameter("Observers", "O", "Observer (CCTV) positions.",                    GH_ParamAccess.list);
+            p.AddGeometryParameter("Obstacles","X","Occluding geometry (used by Geometric/Blend).",GH_ParamAccess.list);
+            p.AddGenericParameter("Settings","S",  "Panobticon settings (optional, else default).", GH_ParamAccess.item);
             p[2].Optional = true;
+            p[3].Optional = true;
         }
 
         protected override void RegisterOutputParams(GH_OutputParamManager p)
@@ -61,18 +61,19 @@ namespace Panobticon.Components
             var pts = new List<Point3d>();
             var obs = new List<Point3d>();
             var obstaclesRaw = new List<IGH_Goo>();
-            double range = 30.0, size = 1.0, alpha = 0.5;
+            GH_PanobticonSettings sg = null;
 
             if (!DA.GetDataList(0, pts)) return;
             if (!DA.GetDataList(1, obs)) return;
             DA.GetDataList(2, obstaclesRaw);
-            DA.GetData(3, ref range);
-            DA.GetData(4, ref size);
-            DA.GetData(5, ref alpha);
+            DA.GetData(3, ref sg);
+            var S = sg?.Value ?? Panobticon.Core.BR_PanobticonSettings.Default;
+            double range = S.Range, size = S.ObsSize, alpha = S.Alpha;
             if (range <= 0) range = 30.0;
             if (alpha < 0) alpha = 0; if (alpha > 1) alpha = 1;
 
             var obstacles = AsymUtil.ToGeometry(obstaclesRaw);
+            var accel = Panobticon.Core.BR_SpatialAccelerator.GetOrCreate(obstacles);
             int n = pts.Count;
 
             // Geometric raw (apparent angular size, occlusion-aware)
@@ -94,7 +95,7 @@ namespace Panobticon.Components
 
                     if (needGeo)
                     {
-                        double vis = AsymUtil.Visibility(pts[i], obs[j], obstacles);
+                        double vis = AsymUtil.Visibility(pts[i], obs[j], obstacles, accel);
                         if (vis > 0.0) gs += vis * (size / d); // apparent angular size
                     }
                     if (needCog)

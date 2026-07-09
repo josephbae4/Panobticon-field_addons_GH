@@ -1,5 +1,5 @@
 using System.Drawing;
-using System.Drawing.Drawing2D;
+using System.Windows.Forms;
 using Grasshopper.GUI;
 using Grasshopper.GUI.Canvas;
 using Grasshopper.Kernel.Attributes;
@@ -39,7 +39,7 @@ namespace Panobticon.Components
             if (owner == null) return;
 
             var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            using (var font = GH_FontServer.Small)
+            using (var font = new Font("Arial", 6f, FontStyle.Regular))
             {
                 for (int i = 0; i < 3; i++)
                 {
@@ -56,7 +56,7 @@ namespace Panobticon.Components
 
         public override GH_ObjectResponse RespondToMouseDown(GH_Canvas canvas, GH_CanvasMouseEvent e)
         {
-            if (e.Button == System.Windows.Forms.MouseButtons.Left)
+            if (e.Button == MouseButtons.Left)
             {
                 var owner = Owner as C01_Gaze;
                 if (owner != null)

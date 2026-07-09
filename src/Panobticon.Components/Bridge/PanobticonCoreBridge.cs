@@ -5,10 +5,29 @@ using System.Runtime.InteropServices;
 namespace Panobticon.Components
 {
     // P/Invoke bridge to PanobticonCore.dll (native x64).
-    // DLL must live beside the .gha, or on the system PATH.
+    // Place PanobticonCore.dll next to the .gha file; the static ctor adds that
+    // directory to PATH so Windows can find it without any manual config.
     // Falls back to C# implementation (BR_SpatialAccelerator) if DLL is missing.
     internal static class PanobticonCoreBridge
     {
+        static PanobticonCoreBridge()
+        {
+            try
+            {
+                // Add the .gha directory to PATH so Windows finds PanobticonCore.dll
+                string dir = Path.GetDirectoryName(
+                    System.Reflection.Assembly.GetExecutingAssembly().Location) ?? "";
+                if (dir.Length > 0)
+                {
+                    string prev = Environment.GetEnvironmentVariable("PATH") ?? "";
+                    if (!prev.Contains(dir))
+                        Environment.SetEnvironmentVariable("PATH",
+                            dir + Path.PathSeparator + prev);
+                }
+            }
+            catch { /* non-fatal */ }
+        }
+
         // ── DLL availability ──────────────────────────────────────────────────
         private static bool? _available;
         public static bool IsAvailable

@@ -1,20 +1,189 @@
 # PANOBTICON FIELD
 
-> 감시를 연속적인 **시선 노출장(gaze-exposure field)** 으로 모델링하고, 생성적 공간 형태 변형을 구동하는 Rhino 8 / Grasshopper 플러그인.
+> 감시의 구조적 비대칭 — *보지 않으면서 보는 것, 보이면서 되볼 수 없는 것* — 을 계산 가능한 3D 장(field)으로 정량화하는 Rhino / Grasshopper 플러그인.
 
-푸코의 파놉티시즘은 개념적 동기다. 이 프로젝트의 공학적 기여는 **(a) 관찰자 기하로부터 심리적 압박을 계산하고, (b) 1D / 2D / 3D 형태 생성을 구동하며, (c) 고전적 가시성 측정(isovist, viewshed, VGA)에 대해 검증된** 단위 불변 물리 기반 시선장이다.
+벤담의 판옵티콘(1791)과 푸코의 해석이 개념적 기반이다. 공학적 기여는 네이티브 C++ BVH 레이캐스터로 연산되고, 시간과 관찰자 집합에 걸쳐 누적되며, 인식-불확실성 모델로 심리적 압박으로 분해되는 복셀 기반 **가시성 장**이다.
 
 ---
 
-## 무엇을 하는가
+## 개념적 토대
 
-이 플러그인은 *누가 어디를, 얼마나 강하게 볼 수 있는가*를 공간 격자 위의 스칼라 압박 필드로 변환한다. 압박이 높은 구역은 감시 노출이 극대화된 지점이고, 낮은 구역은 공간적 은신처다. 그 필드는 세 종류의 생성적 형태를 구동한다:
+Isovist, VGA 등 기존 가시성 도구는 가시성을 대칭 관계로 정의한다: p가 q를 보면 q도 수학적으로 p를 본다. 이 대칭성이 바로 판옵티콘의 비대칭 — 감시자는 보이지 않으면서 보고, 수감자는 볼 수 없으면서 보인다 — 을 표현할 수 없는 구조적 한계다.
 
-- **Flow Tectonics** — 필드를 따라가는 도피 경로 스트림라인
-- **Surface Morph** — 버텍스 법선 방향 메시 변형
-- **Volume Modulator** — 압박이 임계값을 초과하는 복셀 침식
+Panobticon Field는 두 방향화된 양을 분리해 이 문제를 해결한다:
 
-별도의 **Metrics / Validation** 패널에서 필드를 isovist 면적, viewshed 카운트, VGA 연결성과 비교할 수 있어 정량적 설계 연구에 활용할 수 있다.
+```
+E(x) — Exposure(노출):  관찰자 → 점   (관찰자 집합에게 x가 얼마나 보이는가)
+G(x) — Gaze(시선):      점 → 관찰자   (x가 관찰자를 얼마나 되볼 수 있는가)
+A(x) = E(x) − G(x)    — Asymmetry(비대칭)
+```
+
+`A(x) > 0` : 판옵티콘적 위치 — 보이지만 되볼 수 없음  
+`A(x) < 0` : 감시자적 위치 — 보지만 보이지 않음  
+`A(x) = 0` : 대칭 — 일반적인 개방 공간
+
+---
+
+## V2 → V3 전환
+
+V2는 이 양들을 **점 대 점 스칼라 관계**로 계산했다. 한 위치의 비대칭을 표현하기에는 충분했지만, **겹치는 영역으로서의 감시** — CCTV는 점이 아닌 영역을 커버하고, 여러 카메라의 커버리지가 시간에 따라 중첩되며, 그 중첩의 밀도 자체가 감시 구조 — 를 표현할 수 없었다.
+
+V3는 계산 대상 자체를 재정의한다:
+
+```
+V2: 점 p와 관찰자 o 사이의 스칼라 관계
+V3: 가시성 장  V(x, t) : R³ × time → [0, 1]
+    여기서 V(x, t) = 시각 t에 x를 볼 수 있는 관찰자의 비율
+```
+
+나머지는 이 재정의에서 파생된다.
+
+---
+
+## 아키텍처
+
+```
+Grasshopper (.gha)
+  └─ Panobticon.Components (C#)   — 얇은 GH_Component 래퍼 + 시각화
+       ├─ Panobticon.Core (C#)    — V2 엔진 (Exposure / Gaze / Asymmetry)
+       └─ PanobticonCore.dll (C++) — V3 복셀 장 연산 엔진
+            ├─ BVH (Slab AABB + Möller–Trumbore 삼각형 교차)
+            ├─ ComputeVisibilityField  — 단일 스냅샷 복셀 장, OpenMP 병렬
+            ├─ ComputeTemporalField   — 다단계 누적, OpenMP 병렬
+            ├─ TraceRays              — Line 모드 레이트레이싱
+            └─ ComputeIsovist2D / ComputeIsovistAreas  — 2D Isovist 베이스라인
+```
+
+C# 컴포넌트는 P/Invoke로 네이티브 DLL을 **배치(씬 전체) 단위 호출** — 관찰자 집합과 장애물 기하 전체를 연산당 한 번만 마샬링한다. 도시 규모 복셀 그리드를 실시간에 가깝게 처리하는 이유다.
+
+---
+
+## 컴포넌트
+
+### 0_Agents — 관찰자와 피감시자 정의
+
+| 컴포넌트 | 설명 |
+|---|---|
+| Observer Agent | 카메라/경비원: 위치, 방향, FOV, 사거리, 대기 감쇠 → `BR_GazeData` |
+| Subject Agent | 평가 포인트: 심리적 민감도(η), 행동 유형 |
+| CCTV Loader | CSV / GeoJSON에서 카메라 위치 로드 (서울 EPSG:5186 내장) |
+| Building Loader | GeoJSON에서 건물 기하 로드 |
+| Panobticon Settings | 6개 공통 물리 파라미터를 Goo 하나로 묶음 |
+
+### 1_Field — V2 방향 시선 장
+
+| 컴포넌트 | 설명 |
+|---|---|
+| Exposure | E(p): 각 점을 볼 수 있는 관찰자의 비율 |
+| Gaze | G(p): 각 점이 관찰자를 얼마나 되볼 수 있는가 (탭: Geometric / Cognitive / Blend) |
+| Dynamic Exposure / Gaze | 순찰 경로 샘플링을 포함한 시계열 버전 |
+| Power Analyst | 핵심 엔진: 관찰자 기하로부터 심리적 압박 P 계산 |
+| Temporal Sim | 순찰 경로를 따라 시간 평균 노출 계산 |
+
+### 2_Formation — 비대칭 장
+
+| 컴포넌트 | 설명 |
+|---|---|
+| Asymmetry | A(x) = E(x) − G(x), 정적 |
+| Dynamic Asymmetry | A(x, t), 시간 해상 |
+
+### 3_Display — 시각화
+
+| 컴포넌트 | 설명 |
+|---|---|
+| Display Conductor | 통합 컬러라이저: Gradient / Bipolar / Grade; 통계 + 히스토그램 HUD |
+| Graph Reporter | 평균, 분산, Gini, 커버리지%, 피트니스 스코어 |
+| Report Exporter | CSV 내보내기 |
+
+### 4_Metrics — 베이스라인 및 상관관계
+
+| 컴포넌트 | 설명 |
+|---|---|
+| Baseline Isovist | 포인트별 2D isovist 면적 |
+| Baseline VGA | VGA 시각 연결성 및 정규화 통합도 |
+| Correlation Report | 두 장 계열 간 Pearson r |
+| Metrics Export | 포인트별 CSV |
+
+### 5_Audit — 보안 감사
+
+| 컴포넌트 | 설명 |
+|---|---|
+| Vulnerability Grade | 사각지대 4등급 분류 |
+| Dead Zone Finder | 감시 공백의 공간 클러스터링 |
+| Placement Optimizer | 신규 카메라 추천 위치 |
+
+### 6_Field3D — V3 복셀 가시성 장 *(V3 신규)*
+
+| 컴포넌트 | 설명 |
+|---|---|
+| **Visibility Field** | 4가지 모드 복셀 장 (탭 전환): **Point** 이산 샘플, **Line** 레이트레이싱, **Surface** Isovist 폴리곤, **Volume** 3D 복셀 메시. 입력: Observers, Obstacles, Origin, CellSize, N, MaxRange, RayCount, Threshold, LodFactor, **Directions**, **FovDeg** |
+| **Temporal Overlay** | 시간축 V(x,t) 누적: **Union**(max), **Intersect**(min), **Sum**, **Product**(×). PatrolPath는 곡선 접선을 시선 방향으로 자동 사용. LongestBlind 출력 |
+| **Subject Pressure** | P(x) = E_field(x) × Aw(x) × U(x). Aw: 인식 계수 (탭: Geometric / Cognitive / Contextual). U: 불확실성 증폭기 = 1 + λ · σ_t[V(x,t)] |
+| **Disparity Field** | Δ(x) = E_field(x) − P(x). Δ > 0: 무방비 지대 (노출되지만 압박 없음). Δ < 0: 과잉 규율 지대 (푸코의 내면화된 규율을 수치로) |
+| **Field Validation** | V3 장과 고전 Isovist 베이스라인 간 Pearson r 검증 |
+
+---
+
+## Visibility Field 4가지 모드
+
+| 모드 | 답하는 질문 | 출력 |
+|---|---|---|
+| Point | 어디가 감시 밀도가 높은가? | 복셀 중심점 + 가시성 [0,1] |
+| Line | 각 레이가 어디서 막히는가? | 레이 선분 + 히트 포인트 |
+| Surface | 각 관찰자의 커버리지 면적은? | Isovist 폴리곤 메시 |
+| Volume | 3D 감시 외피는 어디까지인가? | 복셀 박스 메시 |
+
+---
+
+## 시간적 중첩
+
+`C06_TemporalOverlay`는 스냅샷 시퀀스 V(x, t)를 누적한다:
+
+```
+Union     V∪(x) = max_t V(x,t)          — 한 번이라도 보이는 커버리지
+Intersect V∩(x) = min_t V(x,t)          — 항상 보이는 영역 (지속 감시)
+Sum       VΣ(x) = Σ_t V(x,t)            — 누적 노출 (1 초과 가능)
+Product   V×(x) = Π_t(1 + V(x,t)) − 1  — 강도 곱셈 증폭
+```
+
+`LongestBlind(x)` — x가 연속으로 안 보인 가장 긴 스텝 수 — 는 별도 장으로 출력된다. 이것이 "언제 보일지 모른다"는 불확실성의 공간적 구현이다: LongestBlind가 높은 복셀이 피감시자가 가장 오래 행동할 수 있는 시공간적 사각지대다.
+
+---
+
+## 주체 압박 모델
+
+판옵티콘을 단순히 "보인다 = 압박받는다"로 읽으면 정보 비대칭의 핵심이 빠진다. Panobticon Field는 이를 세 항으로 분해한다:
+
+```
+P(x) = E_field(x) × Aw(x) × U(x)
+
+Aw(x) — 인식 계수 (주체가 감시자/카메라를 얼마나 인식하는가)
+  Geometric:   광학적 인식 (차폐 고려)
+  Cognitive:   거리 기반 인지 감쇠 (차폐 무시 — "느낌으로 안다")
+  Contextual:  CPTED 자연감시 이론: 열린공간 × 1.0 / 창문 뒤 × 0.6 /
+               벽 뒤 × 0.2 / 반사면 × 1.3
+
+U(x) — 불확실성 증폭기
+  U = 1 + λ · σ_t[V(x,t)]
+  가시성의 시간적 변동이 클수록 → 언제 보일지 모를수록 → 압박 증폭
+```
+
+`DisparityField`의 출력 `Δ(x) = E_field(x) − P(x)`:
+- `Δ > 0` : 실제로 보이지만 압박을 못 느끼는 **무방비 지대**
+- `Δ < 0` : 실제로 안 보이지만 압박을 느끼는 **과잉 규율 지대** (푸코의 규율 내면화를 수치로 표현)
+
+---
+
+## FOV 콘 — 방향성 관찰자
+
+V3의 각 관찰자는 위치 `(x, y, z)` 외에 시선 방향 `(dx, dy, dz)`를 가진다. 복셀은 레이 캐스팅 전에 FOV 콘으로 걸러진다:
+
+```
+cosAngle = dot(normalize(voxel − obs), normalize(obsDir))
+cosAngle < cos(fovDeg / 2) → 스킵 (콘 밖)
+```
+
+`(dx, dy, dz) = (0, 0, 0)` 또는 `FovDeg = 360` 으로 설정하면 전방위 동작(이전 버전 호환). `C06_TemporalOverlay`에서 PatrolPath를 사용하면 각 샘플 지점의 곡선 접선이 자동으로 시선 방향으로 사용된다.
 
 ---
 
@@ -24,8 +193,9 @@
 |---|---|
 | Rhino | 8 SR1 이상 |
 | Grasshopper | Rhino 8 번들 |
-| Visual Studio | 2022 (소스 빌드 시) |
 | .NET | Framework 4.8 |
+| Visual C++ 런타임 | VS2022 재배포 패키지 (PanobticonCore.dll 필요) |
+| Visual Studio | 2022 (소스 빌드 시) |
 
 ---
 
@@ -34,243 +204,83 @@
 ### 소스에서 빌드
 
 ```
-git clone https://github.com/josephbae4/PanobticonField.git
+git clone https://github.com/josephbae4/Panobticon-field_addons_GH.git
 ```
 
-1. **Visual Studio 2022**에서 `Panobticon.sln`을 열기.
-2. NuGet 패키지 복원 (`솔루션 우클릭 → NuGet 패키지 복원`).
-3. `Panobticon.Components` 프로젝트 빌드 (Debug 또는 Release).
-4. 빌드 출력 폴더로 이동:
+1. Visual Studio 2022에서 `Panobticon.sln` 열기.
+2. 구성을 **Release | x64**로 설정.
+3. 솔루션 빌드 (`Ctrl+Shift+B`). 다음이 빌드된다:
+   - `PanobticonCore.dll` — C++ 네이티브 엔진 (`cpp/PanobticonCore/PanobticonCore.vcxproj` 필요)
+   - `Panobticon.Components.gha` — Grasshopper 플러그인
+   - `Panobticon.Core.dll` — 공유 C# 엔진
+4. 다음 세 파일을 Grasshopper Libraries 폴더에 복사:
    ```
-   src/Panobticon.Components/bin/Debug/net48/
+   cpp/PanobticonCore/bin/PanobticonCore.dll
+   src/Panobticon.Components/bin/Release/Panobticon.Components.gha
+   src/Panobticon.Components/bin/Release/Panobticon.Core.dll
    ```
-5. **두 파일 모두** Grasshopper Libraries 폴더에 복사:
-   ```
-   Panobticon.Components.gha
-   Panobticon.Core.dll
-   ```
-   > Grasshopper Libraries 폴더 위치: Grasshopper에서  
+   > Grasshopper Libraries 위치: Grasshopper에서  
    > `File → Special Folders → Components Folder`  
    > (보통 `%AppData%\Grasshopper\Libraries\`)
-
-6. 각 파일 우클릭 → **속성 → 차단 해제** (Windows 보안).
-7. Rhino를 완전히 닫고 다시 실행.
+5. 각 파일 우클릭 → **속성 → 차단 해제**.
+6. Rhino를 완전히 닫고 다시 실행.
 
 Grasshopper에 **PANOBTICON FIELD** 탭이 나타난다.
 
-> `RhinoCommon.dll`과 `Grasshopper.dll`은 복사하지 않아도 된다 — Rhino에 이미 포함되어 있다.
-
 ---
 
-## Grasshopper 컴포넌트
+## 검증
 
-### 0_Agents — 관찰자와 피감시자 정의
-
-| 컴포넌트 | 닉네임 | 설명 |
-|---|---|---|
-| Observer Agent | `Obs-Agent` | 카메라/경비원의 위치, 시선 방향, FOV, 사거리, 대기 감쇠를 `BR_GazeData` 객체로 패킹 |
-| Subject Agent | `Sub-Agent` | 평가 포인트에 심리적 민감도(Eta)와 행동 유형(Static / Dynamic / Target) 부여 |
-
-### 1_Field — 감시 필드 계산
-
-| 컴포넌트 | 닉네임 | 설명 |
-|---|---|---|
-| Spatial Probe | `S-Probe` | Brep 표면에 수직 레이를 쏴 분석용 점격자 생성 |
-| Power Analyst | `P-Analyst` | **핵심 엔진 노드.** 병렬 필드 솔버 실행; 정규화된 압박(0~1)과 행동 보정 결과 벡터 출력 |
-| Temporal Sim | `T-Sim` | 순찰 경로를 따라 이동하는 관찰자를 N 타임 스텝으로 샘플링해 시간 평균 노출 계산 |
-
-### 2_Formation — 필드에서 형태 생성
-
-| 컴포넌트 | 닉네임 | 설명 |
-|---|---|---|
-| Flow Tectonics | `Flow-T` | 시드 포인트에서 벡터 필드를 따라 Euler 적분으로 도피 경로 생성; 직교 모드 지원 |
-| Surface Morph | `Surf-M` | 탈출 벡터와 버텍스 법선의 내적으로 메시 버텍스를 법선 방향으로 변위 |
-| Volume Modulator | `Vol-M` | Brep 볼륨을 복셀화하고 압박이 임계값을 초과하는 복셀 침식 |
-| Fitness Bridge | `F-Bridge` | `|평균 노출 − 목표값|`을 단일 페널티로 압축해 Galapagos / Wallacei 최적화 루프에 연결 |
-
-### 3_Display — 시각화
-
-| 컴포넌트 | 닉네임 | 설명 |
-|---|---|---|
-| Visual Flow | `V-Flow` | 벡터 선을 그리고 압박값을 파란색 → 빨간색 그라디언트로 색상 매핑 |
-| Graph Reporter | `G-Report` | 평균, 분산, Gini, 커버리지%, 노출/은신 구역 점 리스트, 분산 매칭 피트니스 스코어 출력 |
-
-### 4_Metrics — 검증 및 내보내기
-
-| 컴포넌트 | 닉네임 | 설명 |
-|---|---|---|
-| Metrics Export | `M-Export` | 평균, 분산, Gini, 커버리지 계산 및 선택적 포인트별 CSV 파일 출력 |
-| Baseline Isovist | `B-Isovist` | 2D isovist 면적(방사형 레이 팬)과 포인트별 이진 viewshed 카운트 계산 |
-| Baseline VGA | `B-VGA` | VGA 스타일 시각 연결성 및 정규화된 통합도 계산 (O(n²); 2000점 초과 시 경고) |
-| Correlation Report | `Corr` | 시선장과 임의 베이스라인 계열 간 Pearson r 및 r² 계산 |
-
----
-
-## 기본 워크플로
+C++ 엔진에는 독립 실행 sanity 테스트 하니스가 포함된다:
 
 ```
-[포인트 리스트]  ──→  Observer Agent ──┐
-                                       ├──→  Power Analyst ──→  Visual Flow
-[포인트 리스트]  ──→  Subject Agent  ──┘      │
-        ↑                                     ├──→  Flow Tectonics
-   Spatial Probe                              ├──→  Surface Morph
-   (Brep 자동 격자화)                          ├──→  Volume Modulator
-                                              ├──→  Graph Reporter
-                                              └──→  Metrics Export  →  CSV
+dotnet run --project cpp/PanobticonCore/test_cs/PInvokeTest.csproj
 ```
 
----
+기대 결과: `=== Results: 57 passed, 0 failed ===`
 
-## 물리 모델
-
-### 한 점에서의 시선 강도
-
-관찰자 *o*, 평가 포인트 *p*, 거리 *d*에 대해:
-
-```
-d_eff    = d / MaxDistance                      (무차원 — 단위 불변)
-I        = Power · exp(−β · d_eff) / (d_eff² + ε)
-```
-
-`MaxDistance` 밖이거나 FOV 콘 밖의 포인트는 강도 0을 반환한다.  
-`β`는 대기 감쇠, `ε`는 특이점 방지 상수다.
-
-### 심리적 압박
-
-```
-force    = Σ_o  I_o · vis_o
-pressure = 1 / (1 + exp(−(k · force + η)))      k = SigmoidGain, η = Tolerance
-```
-
-`k`는 필드 대비를 조절하고 0~1 매핑을 절대적 모델 스케일에서 분리한다.  
-force가 0일 때(관찰자 없음) pressure는 강제로 0이 된다.
-
-### 차폐(Occlusion)
-
-- **Binary** (기본): 첫 장애물 충돌 → 가시성 = 0
-- **High-res**: `가시성 = κ^h` (h = 레이어 충돌 횟수, κ = 투과율)
-
-### 행동 유형
-
-| 유형 | 정수값 | 결과 벡터 |
-|---|---|---|
-| Static | 0 | 제로 벡터 (이동 없음) |
-| Dynamic | 1 | 관찰자에서 멀어지는 방향 (도피) |
-| Target | 2 | 관찰자 쪽으로 향하는 방향 (유인) |
-
----
-
-## 헤드리스 검증 하니스
-
-`Panobticon.Validation`은 **Rhino UI 없이** 실험을 실행해 논문 표와 그래프용 CSV 데이터를 생성하는 독립 콘솔 프로그램이다.
-
-### 빌드
-
-Visual Studio에서 `Panobticon.Validation` 프로젝트를 빌드한다.  
-기본 경로(`C:\Program Files\Rhino 8\System\`)에 Rhino 8이 설치되어 있어야 한다.
-
-### 실행
-
-```
-Panobticon.Validation.exe [모드] [출력-디렉토리]
-```
-
-| 모드 | 실행 내용 |
-|---|---|
-| `sensitivity` | β, gain, FOV, 격자 해상도 스윕 → 안정성 및 수렴 곡선 |
-| `groundtruth` | 해석적으로 알려진 커버리지 대비 모델 복원 정확도 측정 |
-| `performance` | 문제 크기별 직렬 vs 병렬 런타임 벤치마크 |
-| `all` | 세 실험 순차 실행 |
-
-**예시:**
-```
-Panobticon.Validation.exe all C:\results\
-```
-
-출력 폴더에 `sensitivity.csv`, `groundtruth.csv`, `performance.csv`가 저장된다.  
-콘솔에 진행 상황이 출력되며, Rhino UI 창은 열리지 않는다.
-
----
-
-## 단위 테스트 실행
-
-```
-dotnet test
-```
-
-또는 Visual Studio의 **테스트 탐색기**를 사용한다. 주요 테스트:
-
-- `Field_IsScaleInvariant_WhenNormalized` — 기하를 ×1000 스케일해도 강도 비율 보존
-- `FieldSolverTests.Serial_Equals_Parallel` — 병렬화가 결과를 바꾸지 않음
-- `StatisticalMetricsTests` — 평균, 분산, Gini, Pearson r
+57개 테스트는 다음을 검증한다: Ping, 차폐 정확성, 다중 관찰자 평균, 시간적 누적(Union / Intersect / Sum / LongestBlind), 순수 수학 계측값(Pressure, Asymmetry, LOD, Pearson r), FOV 콘 3가지(방향 필터링, 360° 복귀, 방향 미지정 하위호환).
 
 ---
 
 ## 프로젝트 구조
 
 ```
-PanobticonField/
+Panobticon-field_addons_GH/
 ├── Panobticon.sln
-├── README.md              (영어)
-├── README.ko.md           (한국어)
-├── docs/
-│   ├── METHOD.md            물리 및 검증 명세
-│   └── REPRODUCIBILITY.md   실험 재현 절차
+├── README.md           (영어)
+├── README.ko.md        (한국어)
+├── cpp/
+│   └── PanobticonCore/          — C++ 네이티브 엔진
+│       ├── PanobticonCore.vcxproj
+│       ├── include/
+│       │   ├── BVH.h            — Slab AABB + Möller–Trumbore BVH
+│       │   └── Exports.h        — 공개 C API (extern "C")
+│       ├── src/
+│       │   └── Exports.cpp      — ComputeVisibilityField / TemporalField 등
+│       └── test_cs/
+│           └── Program.cs       — 57개 P/Invoke sanity 테스트
 └── src/
-    ├── Panobticon.Core/
-    │   ├── Config/          BR_SimulationSettings
-    │   ├── Data/            BR_GazeData, BR_SubjectData, BR_FieldSample
-    │   ├── Engine/          BR_PhysicsEngine, BR_OcclusionLogic,
-    │   │                    BR_FieldSolver, BR_TemporalIntegrator
-    │   └── Analysis/        BR_StatisticalMetrics, BR_IsovistBaseline,
-    │                        BR_VisibilityGraph, BR_GroundTruth
-    ├── Panobticon.Components/
-    │   ├── Agents/          C00_*
-    │   ├── Field/           C01_*
-    │   ├── Formation/       C02_*
-    │   ├── Display/         C03_*
-    │   └── Metrics/         C04_*
-    ├── Panobticon.Validation/
-    │   ├── Program.cs
-    │   ├── ValidationHarness.cs
-    │   ├── Experiment_Sensitivity.cs
-    │   ├── Experiment_GroundTruth.cs
-    │   └── Experiment_Performance.cs
-    └── Panobticon.Tests/
-        ├── PhysicsEngineTests.cs
-        ├── OcclusionLogicTests.cs
-        ├── StatisticalMetricsTests.cs
-        └── FieldSolverTests.cs
+    ├── Panobticon.Core/          — 공유 C# 엔진 (V2 Exposure/Gaze/Asymmetry)
+    └── Panobticon.Components/    — Grasshopper 플러그인
+        ├── Bridge/
+        │   └── PanobticonCoreBridge.cs   — P/Invoke 래퍼
+        ├── Field3D/              — V3 컴포넌트 (C06_*)
+        ├── Agents/               — C00_*
+        ├── Field/                — C01_*
+        ├── Asymmetry/            — C02_*
+        ├── Display/              — C03_*
+        └── Metrics/              — C04_*
 ```
-
----
-
-## 핵심 설계 결정
-
-**스케일 불변성.** 감쇠 전에 거리를 `MaxDistance`로 나눠 강도를 무차원으로 만든다. 모델이 밀리미터로 작성되든 미터로 작성되든 결과가 동일하다.
-
-**단일 구현.** 모든 관찰자 × 포인트 루프는 `BR_FieldSolver`를 통해 실행되며, 이는 Grasshopper 컴포넌트, 단위 테스트, 검증 하니스가 공유한다. 중복 계산 경로가 없다.
-
-**엔진과 UI 분리.** `Panobticon.Core`는 Grasshopper 타입에 의존하지 않는다. GH 컴포넌트는 `GH_ObjectWrapper` 입력을 언래핑하고 Core에 위임하는 얇은 래퍼다.
-
-**재현 가능성.** 모든 상수(epsilon, sigmoid gain, occlusion tolerance, RNG seed)는 `BR_SimulationSettings`에 집중되어 있다. 설정 인스턴스를 고정하면 모든 실행이 결정론적이다.
 
 ---
 
 ## AI 사용 공시
 
-이 프로젝트는 코드 생성 및 문서화에 생성형 AI 도구(Anthropic Claude)를 활용했다. 연구 설계, 검증 실행 및 지적 주장에 대한 책임은 저자에게 있다.
+이 프로젝트는 코드 생성 및 문서화에 생성형 AI(Anthropic Claude)를 활용했다. 연구 설계, 검증 실행, 지적 주장에 대한 책임은 저자에게 있다.
 
 ---
 
 ## 라이선스
 
-MIT License
-
-Copyright (c) 2026 josephbae4
-
-이 소프트웨어 및 관련 문서 파일("소프트웨어")의 복사본을 취득한 모든 사람에게 소프트웨어를 제한 없이 사용, 복사, 수정, 병합, 게시, 배포, 재라이선스 부여 및 판매할 수 있는 권한을 무료로 부여하며, 다음 조건에 따라 소프트웨어를 제공받는 사람도 동일한 권한을 갖는다:
-
-위의 저작권 표시 및 이 허가 표시는 소프트웨어의 모든 복사본 또는 실질적인 부분에 포함되어야 한다.
-
-소프트웨어는 상품성, 특정 목적에의 적합성 및 비침해에 대한 보증을 포함하되 이에 국한되지 않는 어떠한 종류의 명시적 또는 묵시적 보증 없이 "있는 그대로" 제공된다. 저자 또는 저작권자는 계약, 불법 행위 또는 기타 이유로 인한 소프트웨어 또는 소프트웨어의 사용 또는 기타 거래로 인해 발생하는 청구, 손해 또는 기타 책임에 대해 어떠한 경우에도 책임을 지지 않는다.
+MIT License — Copyright (c) 2026 josephbae4

@@ -1,20 +1,191 @@
 # PANOBTICON FIELD
 
-> A Rhino 8 / Grasshopper plugin that models surveillance as a continuous **gaze-exposure field** and drives generative spatial morphogenesis.
+> A Rhino / Grasshopper plugin that quantifies the structural asymmetry of surveillance — *who sees without being seen, and who is seen without seeing back* — as a computable 3D field.
 
-Foucault's panopticism is the conceptual motivation. The engineering contribution is a **unit-invariant, physics-based gaze field** that (a) computes psychological pressure from observer geometry, (b) drives 1D / 2D / 3D form generation, and (c) is validated against classical visibility baselines (isovist, viewshed, VGA).
+Bentham's Panopticon (1791) and Foucault's reading of it are the conceptual grounding. The engineering contribution is a voxel-based **visibility field** computed by a native C++ BVH raycaster, accumulated over time and observer populations, and decomposed into psychological pressure through an awareness–uncertainty model.
 
 ---
 
-## What it does
+## Conceptual foundation
 
-The plugin translates *who can see where, and how intensely* into a scalar pressure field across a spatial grid. High-pressure zones represent areas of maximum surveillance exposure; low-pressure zones are spatial refuges. That field then drives three kinds of generative form:
+Classical visibility tools (Isovist, VGA) define visibility as a symmetric relation: if point *p* sees point *q*, then *q* sees *p* by the same mathematics. This symmetry is precisely what makes them unable to express panoptic asymmetry — the guard sees without being seen, the prisoner is seen without being able to see back.
 
-- **Flow Tectonics** — escape-path streamlines through the field
-- **Surface Morph** — mesh deformation along vertex normals
-- **Volume Modulator** — voxel erosion where pressure exceeds a threshold
+Panobticon Field breaks this by separating two directed quantities:
 
-A dedicated **Metrics / Validation** panel lets the field be compared against isovist area, viewshed counts, and VGA connectivity — making the tool suitable for quantitative design research.
+```
+E(x)  — Exposure:   observer → point  (how visible is x to the observer set)
+G(x)  — Gaze:       point → observer  (how much can x see back)
+A(x)  = E(x) − G(x) — Asymmetry
+```
+
+`A(x) > 0` : panoptic position — seen, but cannot see back  
+`A(x) < 0` : watcher position — sees, but is not seen  
+`A(x) = 0` : symmetric — typical of open public space
+
+---
+
+## What changed from V2 to V3
+
+V2 computed these quantities as point-to-point scalar relations. That was enough to express asymmetry at a location, but not enough to express **surveillance as an overlapping region** — a CCTV camera doesn't cover a point, it covers an area; multiple cameras' coverage areas overlap in time; the density of that overlap *is* the surveillance structure.
+
+V3 redefines the computation target:
+
+```
+V2: scalar relation between point p and observer o
+V3: visibility field  V(x, t) : R³ × time → [0, 1]
+    where V(x, t) = fraction of observers that can see x at time t
+```
+
+Everything else follows from this redefinition.
+
+---
+
+## Architecture
+
+```
+Grasshopper (.gha)
+  └─ Panobticon.Components (C#)   — thin GH_Component wrappers + visualization
+       ├─ Panobticon.Core (C#)    — V2 engine (Exposure / Gaze / Asymmetry)
+       └─ PanobticonCore.dll (C++) — V3 voxel field engine
+            ├─ BVH (slab AABB + Möller–Trumbore triangle intersection)
+            ├─ ComputeVisibilityField  — single-snapshot voxel field, OpenMP
+            ├─ ComputeTemporalField   — multi-step accumulation, OpenMP
+            ├─ TraceRays              — line-mode raycasting
+            └─ ComputeIsovist2D / ComputeIsovistAreas  — 2D isovist baseline
+```
+
+C# components call the native DLL via P/Invoke with **batch (scene-level) calls** — the entire observer set and obstacle geometry is marshalled once per computation, not once per point. This makes city-scale voxel grids tractable.
+
+---
+
+## Components
+
+### 0_Agents — define observers and subjects
+
+| Component | Description |
+|---|---|
+| Observer Agent | Camera / guard: position, direction, FOV, range, atmospheric decay → `BR_GazeData` |
+| Subject Agent | Evaluation point: psychological sensitivity (η), behaviour type |
+| CCTV Loader | Load camera positions from CSV / GeoJSON (Seoul EPSG:5186 built-in) |
+| Building Loader | Load building geometry from GeoJSON |
+| Panobticon Settings | Six shared physical parameters in one Goo object |
+
+### 1_Field — V2 directed gaze field
+
+| Component | Description |
+|---|---|
+| Exposure | E(p): fraction of observers that can see each point |
+| Gaze | G(p): how much each point can see back (Geometric / Cognitive / Blend tab) |
+| Dynamic Exposure / Gaze | Time-series versions with patrol path sampling |
+| Power Analyst | Core engine: psychological pressure P = f(E, observer geometry) |
+| Temporal Sim | Time-averaged exposure along a patrol path |
+
+### 2_Formation — asymmetry field
+
+| Component | Description |
+|---|---|
+| Asymmetry | A(x) = E(x) − G(x), static |
+| Dynamic Asymmetry | A(x, t), time-resolved |
+
+### 3_Display — visualization
+
+| Component | Description |
+|---|---|
+| Display Conductor | Unified colorizer: Gradient / Bipolar / Grade; HUD with stats + histogram |
+| Graph Reporter | Mean, variance, Gini, coverage %, fitness score |
+| Report Exporter | CSV export |
+
+### 4_Metrics — baselines and correlation
+
+| Component | Description |
+|---|---|
+| Baseline Isovist | 2D isovist area per point (radial ray fan) |
+| Baseline VGA | VGA connectivity and normalized integration |
+| Correlation Report | Pearson r between any two field series |
+| Metrics Export | Per-point CSV |
+
+### 5_Audit — security analysis
+
+| Component | Description |
+|---|---|
+| Vulnerability Grade | 4-tier classification of blind spots |
+| Dead Zone Finder | Spatial clustering of surveillance gaps |
+| Placement Optimizer | Recommended positions for new cameras |
+
+### 6_Field3D — V3 voxel visibility field *(new in V3)*
+
+| Component | Description |
+|---|---|
+| **Visibility Field** | 3D voxel field in four modes (tab-switch): **Point** discrete samples, **Line** raytrace visualization, **Surface** isovist polygon, **Volume** 3D voxel mesh. Inputs: Observers, Obstacles, Origin, CellSize, N, MaxRange, RayCount, Threshold, LodFactor, **Directions**, **FovDeg** |
+| **Temporal Overlay** | Accumulates V(x,t) over time: **Union** (max), **Intersect** (min), **Sum**, **Product** (×). PatrolPath uses curve tangent as viewing direction. Outputs LongestBlind per voxel |
+| **Subject Pressure** | P(x) = E_field(x) × Aw(x) × U(x). Aw: awareness coefficient (Geometric / Cognitive / Contextual tab). U: uncertainty amplifier = 1 + λ · σ_t[V(x,t)] |
+| **Disparity Field** | Δ(x) = E_field(x) − P(x). Δ > 0: unguarded zone (exposed but no psychological pressure). Δ < 0: over-disciplined zone (Foucault's internalised surveillance) |
+| **Field Validation** | Pearson r between V3 field and classical isovist baseline |
+
+---
+
+## Visibility Field modes explained
+
+The four modes of `C06_VisibilityField` answer different questions about the same scene:
+
+| Mode | Question answered | Output |
+|---|---|---|
+| Point | Where is surveillance dense? | Voxel centre points + visibility [0,1] |
+| Line | Where does each ray stop? | Ray lines + hit points |
+| Surface | How large is each observer's coverage area? | Isovist polygon mesh |
+| Volume | What is the 3D surveillance envelope? | Voxel box mesh |
+
+---
+
+## Temporal accumulation
+
+`C06_TemporalOverlay` accumulates a sequence of snapshots V(x, t):
+
+```
+Union     V∪(x) = max_t V(x,t)          — ever-visible coverage
+Intersect V∩(x) = min_t V(x,t)          — persistently watched
+Sum       VΣ(x) = Σ_t V(x,t)            — cumulative exposure (>1 possible)
+Product   V×(x) = Π_t(1 + V(x,t)) − 1  — multiplicative amplification
+```
+
+`LongestBlind(x)` — the longest consecutive run of time steps during which x was not seen — is output as a separate field. This is the spatial equivalent of Foucault's "uncertainty": the voxels with high LongestBlind are the ones where a subject can act unobserved for the longest time.
+
+---
+
+## Subject pressure model
+
+The standard reading of panopticism conflates *being visible* with *feeling pressure*. Panobticon Field separates them:
+
+```
+P(x) = E_field(x) × Aw(x) × U(x)
+
+Aw(x) — awareness coefficient (how much the subject perceives the observer)
+  Geometric:   optical awareness (occlusion-aware)
+  Cognitive:   distance-based decay (occlusion-blind — "I can sense it")
+  Contextual:  CPTED natural surveillance: open × 1.0 / window × 0.6 /
+               behind wall × 0.2 / reflective surface × 1.3
+
+U(x) — uncertainty amplifier
+  U = 1 + λ · σ_t[V(x,t)]
+  Temporal variance in visibility → not knowing when you're watched → more pressure
+```
+
+`DisparityField` outputs `Δ(x) = E_field(x) − P(x)`:  
+- `Δ > 0`: exposed but pressure-free — the genuinely unguarded zone  
+- `Δ < 0`: pressure exceeds actual exposure — Foucault's internalised discipline made measurable
+
+---
+
+## FOV cone — directional observers
+
+Each observer in V3 carries a viewing direction `(dx, dy, dz)` in addition to position `(x, y, z)`. A voxel is tested against the FOV cone before ray casting:
+
+```
+cosAngle = dot(normalize(voxel − obs), normalize(obsDir))
+if cosAngle < cos(fovDeg / 2) → skip voxel (outside cone)
+```
+
+Setting `(dx, dy, dz) = (0, 0, 0)` or `FovDeg = 360` restores full omnidirectional behaviour (backward compatible). In `C06_TemporalOverlay`, when a PatrolPath is used the curve tangent at each sample point is automatically used as the viewing direction.
 
 ---
 
@@ -24,8 +195,9 @@ A dedicated **Metrics / Validation** panel lets the field be compared against is
 |---|---|
 | Rhino | 8 SR1 or later |
 | Grasshopper | bundled with Rhino 8 |
-| Visual Studio | 2022 (for building from source) |
 | .NET | Framework 4.8 |
+| Visual C++ runtime | VS2022 redistributable (for PanobticonCore.dll) |
+| Visual Studio | 2022 (to build from source) |
 
 ---
 
@@ -34,254 +206,82 @@ A dedicated **Metrics / Validation** panel lets the field be compared against is
 ### Build from source
 
 ```
-git clone https://github.com/josephbae4/PanobticonField.git
+git clone https://github.com/josephbae4/Panobticon-field_addons_GH.git
 ```
 
-1. Open `Panobticon.sln` in **Visual Studio 2022**.
-2. Restore NuGet packages (`Solution → Restore NuGet Packages`).
-3. Build the `Panobticon.Components` project (Release or Debug).
-4. Navigate to the build output folder:
+1. Open `Panobticon.sln` in Visual Studio 2022.
+2. Set configuration to **Release | x64**.
+3. Build solution (`Ctrl+Shift+B`). This builds:
+   - `PanobticonCore.dll` — C++ native engine (requires `cpp/PanobticonCore/PanobticonCore.vcxproj`)
+   - `Panobticon.Components.gha` — Grasshopper plugin
+   - `Panobticon.Core.dll` — shared C# engine
+4. Copy the following three files to your Grasshopper Libraries folder:
    ```
-   src/Panobticon.Components/bin/Debug/net48/
+   cpp/PanobticonCore/bin/PanobticonCore.dll
+   src/Panobticon.Components/bin/Release/Panobticon.Components.gha
+   src/Panobticon.Components/bin/Release/Panobticon.Core.dll
    ```
-5. Copy **both** files to your Grasshopper Libraries folder:
-   ```
-   Panobticon.Components.gha
-   Panobticon.Core.dll
-   ```
-   > Grasshopper Libraries folder: in Grasshopper go to  
-   > `File → Special Folders → Components Folder`  
+   > `File → Special Folders → Components Folder` in Grasshopper  
    > (typically `%AppData%\Grasshopper\Libraries\`)
-
-6. Right-click each file → **Properties → Unblock** (Windows security).
-7. Fully close and reopen Rhino.
+5. Right-click each file → **Properties → Unblock**.
+6. Fully close and reopen Rhino.
 
 The **PANOBTICON FIELD** tab will appear in Grasshopper.
 
-> `RhinoCommon.dll` and `Grasshopper.dll` do **not** need to be copied — they are already installed with Rhino.
-
 ---
 
-## Grasshopper components
+## Verification
 
-### 0_Agents — define who watches and who is watched
-
-| Component | Nickname | Description |
-|---|---|---|
-| Observer Agent | `Obs-Agent` | Packages camera/guard positions, directions, FOV, range, and atmospheric decay into `BR_GazeData` objects |
-| Subject Agent | `Sub-Agent` | Assigns psychological sensitivity (Eta) and behaviour type (Static / Dynamic / Target) to evaluation points |
-
-### 1_Field — compute the surveillance field
-
-| Component | Nickname | Description |
-|---|---|---|
-| Spatial Probe | `S-Probe` | Generates an analysis point grid by ray-shooting a Brep surface downward at a given spacing |
-| Power Analyst | `P-Analyst` | **Core engine node.** Runs the parallel field solver; outputs normalized pressure (0–1) and behaviour-adjusted resultant vectors |
-| Temporal Sim | `T-Sim` | Samples a moving observer along a patrol path and time-averages exposure across N discrete time steps |
-
-### 2_Formation — generate form from the field
-
-| Component | Nickname | Description |
-|---|---|---|
-| Flow Tectonics | `Flow-T` | Euler-integrates escape streamlines from seed points through the vector field; optional orthogonal (grid-locked) mode |
-| Surface Morph | `Surf-M` | Displaces mesh vertices along their normals by the dot-product of the escape vector with the normal |
-| Volume Modulator | `Vol-M` | Voxelizes a Brep volume and erodes voxels whose pressure exceeds a threshold |
-| Fitness Bridge | `F-Bridge` | Outputs `|mean exposure − target|` as a single penalty number for Galapagos / Wallacei optimization loops |
-
-### 3_Display — visualize
-
-| Component | Nickname | Description |
-|---|---|---|
-| Visual Flow | `V-Flow` | Draws vector lines and maps pressure to a blue → red color gradient |
-| Graph Reporter | `G-Report` | Reports mean, variance, Gini, coverage %, exposed / hidden zone point lists, and a variance-matching fitness score |
-
-### 4_Metrics — validate and export
-
-| Component | Nickname | Description |
-|---|---|---|
-| Metrics Export | `M-Export` | Computes mean, variance, Gini, coverage and optionally writes a per-point CSV |
-| Baseline Isovist | `B-Isovist` | Calculates 2D isovist area (radial ray fan) and binary viewshed count per point |
-| Baseline VGA | `B-VGA` | Computes VGA-style visual connectivity and normalized integration (O(n²); warns above 2000 points) |
-| Correlation Report | `Corr` | Computes Pearson r and r² between the gaze field and any baseline series |
-
----
-
-## Basic workflow
+The C++ engine has a standalone sanity harness:
 
 ```
-[Point list]  ──→  Observer Agent ──┐
-                                    ├──→  Power Analyst ──→  Visual Flow
-[Point list]  ──→  Subject Agent  ──┘      │
-        ↑                                  ├──→  Flow Tectonics
-   Spatial Probe                           ├──→  Surface Morph
-   (auto-grid a Brep)                      ├──→  Volume Modulator
-                                           ├──→  Graph Reporter
-                                           └──→  Metrics Export  →  CSV
+dotnet run --project cpp/PanobticonCore/test_cs/PInvokeTest.csproj
 ```
 
----
+Expected output: `=== Results: 57 passed, 0 failed ===`
 
-## Physics model
-
-### Gaze intensity at a point
-
-For observer *o* and evaluation point *p* at distance *d*:
-
-```
-d_eff    = d / MaxDistance                      (dimensionless — unit-invariant)
-I        = Power · exp(−β · d_eff) / (d_eff² + ε)
-```
-
-Points outside `MaxDistance` or outside the FOV cone return zero intensity.  
-`β` is atmospheric decay; `ε` is a singularity guard.
-
-### Psychological pressure
-
-```
-force    = Σ_o  I_o · vis_o
-pressure = 1 / (1 + exp(−(k · force + η)))      k = SigmoidGain, η = Tolerance
-```
-
-`k` controls field contrast and decouples the 0–1 mapping from absolute model scale.  
-Pressure is forced to zero when force is zero (no observers visible).
-
-### Occlusion
-
-- **Binary** (default): first obstacle hit → visibility = 0
-- **High-res**: `visibility = κ^h` where *h* = layer hit count, *κ* = transmittance
-
-### Behaviour
-
-| Type | Integer | Resultant vector |
-|---|---|---|
-| Static | 0 | Zero (no movement) |
-| Dynamic | 1 | Away from observers (escape) |
-| Target | 2 | Toward observers (attraction) |
-
----
-
-## Headless validation harness
-
-`Panobticon.Validation` is a standalone console program that runs experiments **without opening Rhino**, writing CSV data for paper tables and figures.
-
-### Build
-
-Build the `Panobticon.Validation` project in Visual Studio.  
-Requires Rhino 8 installed at the default path (`C:\Program Files\Rhino 8\System\`).
-
-### Run
-
-```
-Panobticon.Validation.exe [mode] [output-directory]
-```
-
-| Mode | What it runs |
-|---|---|
-| `sensitivity` | Sweeps β, gain, FOV, grid resolution → stability and convergence curves |
-| `groundtruth` | Measures model recovery accuracy against analytically known coverage |
-| `performance` | Benchmarks serial vs parallel runtime at increasing problem sizes |
-| `all` | Runs all three in sequence |
-
-**Example:**
-```
-Panobticon.Validation.exe all C:\results\
-```
-
-Writes `sensitivity.csv`, `groundtruth.csv`, `performance.csv` to the output folder.  
-The harness prints progress to the console; no Rhino UI window appears.
-
----
-
-## Run unit tests
-
-```
-dotnet test
-```
-
-Or use **Test Explorer** in Visual Studio. Key tests:
-
-- `Field_IsScaleInvariant_WhenNormalized` — geometry scaled ×1000 preserves intensity ratios
-- `FieldSolverTests.Serial_Equals_Parallel` — parallelization does not change results
-- `StatisticalMetricsTests` — mean, variance, Gini, Pearson r
+The 57 tests cover: ping, occlusion correctness, multi-observer averaging, temporal accumulation (Union / Intersect / Sum / LongestBlind), pure-math metrics (Pressure, Asymmetry, LOD, Pearson r), and three FOV cone tests (directional filtering, 360° fallback, zero-direction backward compat).
 
 ---
 
 ## Project structure
 
 ```
-PanobticonField/
+Panobticon-field_addons_GH/
 ├── Panobticon.sln
 ├── README.md
-├── docs/
-│   ├── METHOD.md            physics + validation spec
-│   └── REPRODUCIBILITY.md   experiment reproduction guide
+├── README.ko.md
+├── cpp/
+│   └── PanobticonCore/          — C++ native engine
+│       ├── PanobticonCore.vcxproj
+│       ├── include/
+│       │   ├── BVH.h            — slab AABB + Möller–Trumbore BVH
+│       │   └── Exports.h        — public C API (extern "C")
+│       ├── src/
+│       │   └── Exports.cpp      — ComputeVisibilityField / TemporalField / etc.
+│       └── test_cs/
+│           └── Program.cs       — 57-test P/Invoke sanity harness
 └── src/
-    ├── Panobticon.Core/
-    │   ├── Config/          BR_SimulationSettings
-    │   ├── Data/            BR_GazeData, BR_SubjectData, BR_FieldSample
-    │   ├── Engine/          BR_PhysicsEngine, BR_OcclusionLogic,
-    │   │                    BR_FieldSolver, BR_TemporalIntegrator
-    │   └── Analysis/        BR_StatisticalMetrics, BR_IsovistBaseline,
-    │                        BR_VisibilityGraph, BR_GroundTruth
-    ├── Panobticon.Components/
-    │   ├── Agents/          C00_*
-    │   ├── Field/           C01_*
-    │   ├── Formation/       C02_*
-    │   ├── Display/         C03_*
-    │   └── Metrics/         C04_*
-    ├── Panobticon.Validation/
-    │   ├── Program.cs
-    │   ├── ValidationHarness.cs
-    │   ├── Experiment_Sensitivity.cs
-    │   ├── Experiment_GroundTruth.cs
-    │   └── Experiment_Performance.cs
-    └── Panobticon.Tests/
-        ├── PhysicsEngineTests.cs
-        ├── OcclusionLogicTests.cs
-        ├── StatisticalMetricsTests.cs
-        └── FieldSolverTests.cs
+    ├── Panobticon.Core/          — shared C# engine (V2 Exposure/Gaze/Asymmetry)
+    └── Panobticon.Components/    — Grasshopper plugin
+        ├── Bridge/
+        │   └── PanobticonCoreBridge.cs   — P/Invoke wrappers
+        ├── Field3D/              — V3 components (C06_*)
+        ├── Agents/               — C00_*
+        ├── Field/                — C01_*
+        ├── Asymmetry/            — C02_*
+        ├── Display/              — C03_*
+        └── Metrics/              — C04_*
 ```
-
----
-
-## Key design decisions
-
-**Scale invariance.** Distance is divided by `MaxDistance` before attenuation, making intensity dimensionless. Results are identical whether the model is built in millimetres or metres.
-
-**Single implementation.** All observer × point loops run through `BR_FieldSolver`, which is shared by the Grasshopper components, the unit tests, and the validation harness. There is no duplicate calculation path.
-
-**Separation of engine and UI.** `Panobticon.Core` has no dependency on Grasshopper types. The GH components are thin wrappers that unwrap `GH_ObjectWrapper` inputs and delegate to Core.
-
-**Reproducibility.** All constants (epsilon, sigmoid gain, occlusion tolerance, RNG seed) live in `BR_SimulationSettings`. Fix the settings instance and every run is deterministic.
 
 ---
 
 ## AI disclosure
 
-This project uses generative AI tools (Claude by Anthropic) to assist with code generation and documentation. All research design, validation execution, and intellectual claims remain the authors' responsibility.
+This project uses generative AI (Claude by Anthropic) for code generation and documentation. Research design, validation, and intellectual claims are the authors' responsibility.
 
 ---
 
 ## License
 
-MIT License
-
-Copyright (c) 2026 josephbae4
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+MIT License — Copyright (c) 2026 josephbae4

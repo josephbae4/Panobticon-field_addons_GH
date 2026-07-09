@@ -43,6 +43,32 @@ namespace Panobticon.Components
             return merged;
         }
 
+        // ── Observer flat array (for C++ DLL) ────────────────────────────────
+
+        /// <summary>
+        /// Flattens observer positions + directions to double[nObs*6]: [x,y,z,dx,dy,dz,...].
+        /// When dirs is null or shorter than pts, missing entries use (0,0,0) = omnidirectional.
+        /// </summary>
+        public static double[] FlattenObservers(IList<Point3d> pts, IList<Vector3d> dirs)
+        {
+            int n = pts.Count;
+            var arr = new double[n * 6];
+            for (int i = 0; i < n; i++)
+            {
+                arr[i * 6]     = pts[i].X;
+                arr[i * 6 + 1] = pts[i].Y;
+                arr[i * 6 + 2] = pts[i].Z;
+                if (dirs != null && i < dirs.Count)
+                {
+                    arr[i * 6 + 3] = dirs[i].X;
+                    arr[i * 6 + 4] = dirs[i].Y;
+                    arr[i * 6 + 5] = dirs[i].Z;
+                }
+                // else dx=dy=dz=0.0 (omnidirectional)
+            }
+            return arr;
+        }
+
         // ── Obstacle → triangle flat array (for C++ DLL) ─────────────────────
 
         /// <summary>

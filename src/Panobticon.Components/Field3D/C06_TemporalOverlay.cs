@@ -52,6 +52,8 @@ namespace Panobticon.Components
             p.AddNumberParameter("CellSize",   "CS",   "Voxel size.",                                           GH_ParamAccess.item, 2.0);
             p.AddIntegerParameter("N",         "N",    "Grid cells per axis (NxNxN).",                          GH_ParamAccess.item, 5);
             p.AddNumberParameter("MaxRange",   "R",    "Maximum visibility range.",                             GH_ParamAccess.item, 30.0);
+            p.AddVectorParameter("Directions", "Dir",  "Viewing direction per observer (optional; default omnidirectional).", GH_ParamAccess.list);
+            p.AddNumberParameter("FovDeg",    "FOV",  "Field-of-view cone angle in degrees (default 360 = omnidirectional).", GH_ParamAccess.item, 360.0);
             p[0].Optional = true;
             p[1].Optional = true;
             p[3].Optional = true;
@@ -59,6 +61,8 @@ namespace Panobticon.Components
             p[5].Optional = true;
             p[6].Optional = true;
             p[7].Optional = true;
+            p[8].Optional = true;
+            p[9].Optional = true;
         }
 
         protected override void RegisterOutputParams(GH_OutputParamManager p)
@@ -81,6 +85,8 @@ namespace Panobticon.Components
             double cellSize  = 2.0;
             int    n         = 5;
             double maxRange  = 30.0;
+            var    directions = new List<Vector3d>();
+            double fovDeg    = 360.0;
 
             DA.GetData(0, ref path);
             DA.GetDataList(1, observers);
@@ -90,6 +96,8 @@ namespace Panobticon.Components
             DA.GetData(5, ref cellSize);
             DA.GetData(6, ref n);
             DA.GetData(7, ref maxRange);
+            DA.GetDataList(8, directions);
+            DA.GetData(9, ref fovDeg);
 
             if (path == null && observers.Count == 0)
             {
@@ -106,13 +114,13 @@ namespace Panobticon.Components
             var obstacles = AsymUtil.ToGeometry(obsGoo);
             int nx = n, ny = n, nz = n;
 
-            // Build observer sequence: [nSteps × nObs × 3]
+            // Build observer sequence: [nSteps × nObs × 6]
             int nObs;
             double[] observerSeq;
             if (path != null)
                 (observerSeq, nObs) = SamplePath(path, nSteps);
             else
-                (observerSeq, nObs) = RepeatObservers(observers, nSteps);
+                (observerSeq, nObs) = RepeatObservers(observers, directions, nSteps);
 
             // Compute temporal field
             double[] field, blind;
@@ -124,7 +132,7 @@ namespace Panobticon.Components
                     triArr, triArr.Length / 9,
                     origin.X, origin.Y, origin.Z,
                     cellSize, nx, ny, nz,
-                    maxRange, Mode);
+                    maxRange, Mode, fovDeg);
             }
             else
             {
@@ -166,32 +174,43 @@ namespace Panobticon.Components
 
         private static (double[] seq, int nObs) SamplePath(Curve path, int nSteps)
         {
-            // Normalise curve domain to [0,1] style via NormalizedLengthParameter
-            var seq = new double[nSteps * 3];
+            // nObs=1 (single patrol observer); use curve tangent as viewing direction
+            var seq = new double[nSteps * 6];
             for (int t = 0; t < nSteps; t++)
             {
                 double u = (nSteps == 1) ? 0.0 : (double)t / (nSteps - 1);
                 double param;
                 path.NormalizedLengthParameter(u, out param);
-                Point3d pt = path.PointAt(param);
-                seq[t * 3]     = pt.X;
-                seq[t * 3 + 1] = pt.Y;
-                seq[t * 3 + 2] = pt.Z;
+                Point3d  pt  = path.PointAt(param);
+                Vector3d tan = path.TangentAt(param);
+                seq[t * 6]     = pt.X;
+                seq[t * 6 + 1] = pt.Y;
+                seq[t * 6 + 2] = pt.Z;
+                seq[t * 6 + 3] = tan.X;
+                seq[t * 6 + 4] = tan.Y;
+                seq[t * 6 + 5] = tan.Z;
             }
             return (seq, 1);
         }
 
-        private static (double[] seq, int nObs) RepeatObservers(List<Point3d> obs, int nSteps)
+        private static (double[] seq, int nObs) RepeatObservers(List<Point3d> obs, List<Vector3d> dirs, int nSteps)
         {
             int nObs = obs.Count;
-            var seq  = new double[nSteps * nObs * 3];
+            var seq  = new double[nSteps * nObs * 6];
             for (int t = 0; t < nSteps; t++)
             for (int i = 0; i < nObs; i++)
             {
-                int idx = (t * nObs + i) * 3;
+                int idx = (t * nObs + i) * 6;
                 seq[idx]     = obs[i].X;
                 seq[idx + 1] = obs[i].Y;
                 seq[idx + 2] = obs[i].Z;
+                if (dirs != null && i < dirs.Count)
+                {
+                    seq[idx + 3] = dirs[i].X;
+                    seq[idx + 4] = dirs[i].Y;
+                    seq[idx + 5] = dirs[i].Z;
+                }
+                // else dx=dy=dz=0.0 (omnidirectional)
             }
             return (seq, nObs);
         }
@@ -228,7 +247,7 @@ namespace Panobticon.Components
                     int vis = 0;
                     for (int oi = 0; oi < nObs; oi++)
                     {
-                        int bIdx = (t * nObs + oi) * 3;
+                        int bIdx = (t * nObs + oi) * 6;
                         var obs = new Point3d(observerSeq[bIdx], observerSeq[bIdx+1], observerSeq[bIdx+2]);
                         if (obs.DistanceToSquared(vox) > maxR2) continue;
                         bool blocked = accel != null ? accel.IsBlocked(obs, vox)

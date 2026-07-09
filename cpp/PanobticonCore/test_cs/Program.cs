@@ -28,6 +28,30 @@ class Program
         double maxRange, double fovDeg,
         [Out] double[] outField);
 
+    [DllImport("PanobticonCore.dll", CallingConvention = CallingConvention.Cdecl)]
+    static extern void TraceRays(
+        double obsX, double obsY, double obsZ,
+        double[] dirs, int nDirs,
+        double[] obstacleTris, int nTri,
+        double maxRange,
+        [Out] double[] outHitPts);
+
+    [DllImport("PanobticonCore.dll", CallingConvention = CallingConvention.Cdecl)]
+    static extern void ComputeIsovist2D(
+        double obsX, double obsY, double obsZ,
+        int rayCount,
+        double[] obstacleTris, int nTri,
+        double maxRange,
+        [Out] double[] outBoundaryPts);
+
+    [DllImport("PanobticonCore.dll", CallingConvention = CallingConvention.Cdecl)]
+    static extern void ComputeIsovistAreas(
+        double[] points, int nPoints,
+        int rayCount,
+        double[] obstacleTris, int nTri,
+        double maxRange,
+        [Out] double[] outAreas);
+
     static int pass = 0, fail = 0;
 
     static void Check(string name, bool cond, string detail = "")
@@ -64,7 +88,7 @@ class Program
         // ── Test A: 1 observer, no obstacles, 3×3×3 grid, maxRange=10 ────────
         Console.WriteLine("\n[Test A] observer at (0,0,0), no obstacles, 3x3x3 grid, maxRange=10");
         {
-            double[] obs = { 0, 0, 0 };
+            double[] obs = { 0,0,0, 0,0,0 };  // pos + dir=(0,0,0) → omnidirectional
             double[] field = new double[27];
             ComputeVisibilityField(obs, 1, null, 0,
                 -1.5, -1.5, -1.5,   // origin — grid spans -1.5..+1.5
@@ -83,7 +107,7 @@ class Program
         // Observer at (100,100,100), grid at origin, maxRange=1 → all voxels invisible
         Console.WriteLine("\n[Test A2] observer at (100,100,100), maxRange=1 — all voxels 0");
         {
-            double[] obs = { 100, 100, 100 };
+            double[] obs = { 100,100,100, 0,0,0 };
             double[] field = new double[27];
             ComputeVisibilityField(obs, 1, null, 0,
                 -1.5, -1.5, -1.5,
@@ -100,7 +124,7 @@ class Program
         // ── Test B: occlusion — 1 observer, 1 wall triangle, voxel behind wall ─
         Console.WriteLine("\n[Test B] observer at (-5,0,0), voxel at (5,0,0), wall at x=0 (big triangle)");
         {
-            double[] obs = { -5, 0, 0 };
+            double[] obs = { -5,0,0, 0,0,0 };
             // Wall: big triangle at x=0, spanning y=-10..+10, z=-10..+10
             double[] wall = {
                 0, -10, -10,
@@ -134,7 +158,7 @@ class Program
         // ── Test B2: remove wall — all should be visible ──────────────────────
         Console.WriteLine("\n[Test B2] Same setup without wall — all should be visible");
         {
-            double[] obs = { -5, 0, 0 };
+            double[] obs = { -5,0,0, 0,0,0 };
             int nx = 5, ny = 1, nz = 1;
             double[] field = new double[5];
             ComputeVisibilityField(obs, 1, null, 0,
@@ -157,7 +181,7 @@ class Program
         // 1 observer at (0,0,5), grid 3x3x3 at (-1.5,-1.5,0) cellSize=1 maxRange=20
         // No obstacles → all 27 voxels visible → all values = 1.0
         {
-            double[] obs = { 0, 0, 5 };
+            double[] obs = { 0,0,5, 0,0,0 };
             double[] field = new double[27];
             ComputeVisibilityField(obs, 1, null, 0, -1.5, -1.5, 0, 1.0, 3, 3, 3, 20.0, 360.0, field);
             double sum = 0; foreach (var v in field) sum += v;
@@ -169,7 +193,7 @@ class Program
         // Voxels at x>0: seen by B only → vis=0.5; voxels at x<0: seen by A only → vis=0.5
         // (wall splits the symmetric grid) — simplified: just check values are in [0,1]
         {
-            double[] obs = { -10, 0, 0,   10, 0, 0 };
+            double[] obs = { -10,0,0,0,0,0,  10,0,0,0,0,0 };  // 2 observers, dir=(0,0,0) each
             double[] wall = { 0,-10,-10,  0,10,-10,  0,0,10 };
             double[] field = new double[5];
             // 1D grid: origin (-4,-0.5,-0.5), cellSize=2, 5×1×1 → centers -3,-1,1,3,5
@@ -186,7 +210,7 @@ class Program
 
         // More precise wall test
         {
-            double[] obs = { -10,0,0,  10,0,0 };
+            double[] obs = { -10,0,0,0,0,0,  10,0,0,0,0,0 };
             double[] wall = { 0,-10,-10,  0,10,-10,  0,0,10 };
             double[] field = new double[5];
             ComputeVisibilityField(obs, 2, wall, 1, -4,-0.5,-0.5, 2,5,1,1, 50, 360, field);
@@ -203,8 +227,8 @@ class Program
         // 벽: x=0 (single triangle). Grid 1D: 5 cells, centers -3,-1,1,3,5
         Console.WriteLine("\n[Test C] Temporal Overlay — 2-step observer move with wall at x=0");
         {
-            // observerSeq: [step0: obs_A, step1: obs_B]
-            double[] seq  = { -5,0,0,   5,0,0 };  // nSteps=2, nObs=1
+            // observerSeq layout: [x,y,z,dx,dy,dz] per observer per step → nSteps*nObs*6
+            double[] seq  = { -5,0,0,0,0,0,  5,0,0,0,0,0 };  // nSteps=2, nObs=1
             double[] wall = { 0,-10,-10,  0,10,-10,  0,0,10 };
             int total = 5;
             double[] fUnion = new double[total]; double[] bUnion = new double[total];
@@ -252,7 +276,7 @@ class Program
         // ── Test C2: no wall — all voxels seen at every step ─────────────────
         Console.WriteLine("\n[Test C2] Same 2-step move, NO wall — Union=1, Intersect=1, Sum=2");
         {
-            double[] seq  = { -5,0,0,   5,0,0 };
+            double[] seq  = { -5,0,0,0,0,0,  5,0,0,0,0,0 };
             int total = 5;
             double[] fU = new double[total]; double[] bU = new double[total];
             double[] fI = new double[total]; double[] bI = new double[total];
@@ -496,6 +520,149 @@ class Program
             int previewVoxels = effN * effN * effN;
             Check("Test G4 — LOD=2 reduces voxel count 8x", previewVoxels == fullVoxels / 8,
                   $"full={fullVoxels} preview={previewVoxels}");
+        }
+
+        // ── Phase 7: FOV Cone Tests ───────────────────────────────────────────
+        Console.WriteLine("\n[Phase 7 — FOV Cone: direction + fovDeg filtering]");
+
+        // Test FOV-1: dir=(1,0,0), FOV=60° → front voxel visible, back voxel NOT
+        {
+            // Single-voxel front grid: centre at (5, 0, 0)
+            double[] obsFov = { 0,0,0,  1,0,0 };  // pos=(0,0,0), dir=(1,0,0)
+            double[] frontField = new double[1];
+            double[] backField  = new double[1];
+            ComputeVisibilityField(obsFov, 1, null, 0,
+                4.5, -0.5, -0.5, 1.0, 1, 1, 1, 10.0, 60.0, frontField);
+            ComputeVisibilityField(obsFov, 1, null, 0,
+                -5.5, -0.5, -0.5, 1.0, 1, 1, 1, 10.0, 60.0, backField);
+            Check("Test FOV-1 — dir=(1,0,0), FOV=60°: front voxel (5,0,0) visible",
+                  frontField[0] > 0.9, $"vis={frontField[0]:F3}");
+            Check("Test FOV-1 — dir=(1,0,0), FOV=60°: back voxel (-5,0,0) NOT visible",
+                  backField[0] < 0.01, $"vis={backField[0]:F3}");
+        }
+
+        // Test FOV-2: same dir=(1,0,0) but FOV=360° → back voxel now visible
+        {
+            double[] obsFov = { 0,0,0,  1,0,0 };
+            double[] backField = new double[1];
+            ComputeVisibilityField(obsFov, 1, null, 0,
+                -5.5, -0.5, -0.5, 1.0, 1, 1, 1, 10.0, 360.0, backField);
+            Check("Test FOV-2 — FOV=360°: back voxel visible (omnidirectional restored)",
+                  backField[0] > 0.9, $"vis={backField[0]:F3}");
+        }
+
+        // Test FOV-3: dir=(0,0,0) (unspecified) + FOV=60° → still omnidirectional
+        {
+            double[] obsOmni = { 0,0,0,  0,0,0 };  // zero dir → skip FOV check
+            double[] backField = new double[1];
+            ComputeVisibilityField(obsOmni, 1, null, 0,
+                -5.5, -0.5, -0.5, 1.0, 1, 1, 1, 10.0, 60.0, backField);
+            Check("Test FOV-3 — dir=(0,0,0): back voxel visible regardless of FOV angle",
+                  backField[0] > 0.9, $"vis={backField[0]:F3}");
+        }
+
+        // ── Phase 8: New C++ exports — TraceRays, Isovist2D, IsovistAreas ────
+        Console.WriteLine("\n[Phase 8 — TraceRays / ComputeIsovist2D / ComputeIsovistAreas]");
+
+        // Big wall triangle at x=0 plane spanning ±50 in Y and Z
+        double[] wallH = new double[]
+        {
+            0, -50, -50,   // v0
+            0,  50, -50,   // v1
+            0,   0,  50    // v2
+        };
+
+        // Test H: TraceRays — no obstacles, 4 cardinal directions, maxRange=10
+        {
+            double[] dirs4 = { 1,0,0,  -1,0,0,  0,1,0,  0,-1,0 };
+            double[] hitPts = new double[12];
+            TraceRays(0, 0, 0, dirs4, 4, null, 0, 10.0, hitPts);
+
+            bool ok = Math.Abs(hitPts[0] - 10) < 0.001 &&  // +x
+                      Math.Abs(hitPts[3] + 10) < 0.001 &&  // -x
+                      Math.Abs(hitPts[7] - 10) < 0.001 &&  // +y
+                      Math.Abs(hitPts[10] + 10) < 0.001;   // -y
+            Check("Test H — TraceRays open sky: all 4 reach maxRange=10", ok,
+                  $"hitX+={hitPts[0]:F2} hitX-={hitPts[3]:F2}");
+        }
+
+        // Test H1: TraceRays — wall at x=0, obs at x=-5; +x ray hits wall, -x ray reaches maxRange
+        {
+            double[] dirs2 = { 1,0,0,  -1,0,0 };
+            double[] hitPts = new double[6];
+            TraceRays(-5, 0, 0, dirs2, 2, wallH, 1, 10.0, hitPts);
+
+            // +x ray hits wall at x=0 → hitPt ≈ (0, 0, 0)
+            bool hit = Math.Abs(hitPts[0] - 0.0) < 0.01 &&
+                       Math.Abs(hitPts[1])       < 0.01;
+            // -x ray reaches maxRange → hitPt = (-5 + -1*10, 0, 0) = (-15, 0, 0)
+            bool miss = Math.Abs(hitPts[3] + 15.0) < 0.01;
+            Check("Test H1 — TraceRays wall: +x blocked at (0,0,0)", hit,
+                  $"hitPt=({hitPts[0]:F3},{hitPts[1]:F3},{hitPts[2]:F3})");
+            Check("Test H1 — TraceRays wall: -x reaches (-15,0,0)", miss,
+                  $"hitPt=({hitPts[3]:F3},{hitPts[4]:F3},{hitPts[5]:F3})");
+        }
+
+        // Test H2: ComputeIsovist2D — no obstacles, 360 rays from (0,0,0), maxRange=10
+        {
+            double[] bnd = new double[360 * 3];
+            ComputeIsovist2D(0, 0, 0, 360, null, 0, 10.0, bnd);
+
+            bool allAtRange = true;
+            for (int i = 0; i < 360; i++)
+            {
+                double dx = bnd[i*3], dy = bnd[i*3+1];
+                double r = Math.Sqrt(dx*dx + dy*dy);
+                if (Math.Abs(r - 10.0) > 0.01) { allAtRange = false; break; }
+            }
+            Check("Test H2 — Isovist2D open: all 360 pts at radius 10", allAtRange);
+
+            // Z coord must equal observer Z (=0)
+            bool zFlat = true;
+            for (int i = 0; i < 360; i++)
+                if (Math.Abs(bnd[i*3+2]) > 0.001) { zFlat = false; break; }
+            Check("Test H2 — Isovist2D open: all Z coords = obsZ=0", zFlat);
+        }
+
+        // Test H3: ComputeIsovistAreas — open space, 360 rays, R=10, area ≈ π*R²
+        {
+            double[] pts = { 0, 0, 0 };
+            double[] areas = new double[1];
+            ComputeIsovistAreas(pts, 1, 360, null, 0, 10.0, areas);
+
+            double expected = Math.PI * 100.0;  // π*R²
+            // Sector formula gives n*0.5*R²*sin(2π/n) ≈ π*R²  for large n
+            double sectorApprox = 360 * 0.5 * 100.0 * Math.Sin(2*Math.PI/360);
+            Check("Test H3 — IsovistAreas open: area ≈ π*R² within 1%",
+                  Math.Abs(areas[0] - sectorApprox) < 0.001 &&
+                  Math.Abs(areas[0] - expected) / expected < 0.005,
+                  $"area={areas[0]:F3} expected≈{expected:F3}");
+        }
+
+        // Test H4: ComputeIsovistAreas — batch of 3 pts (same location), all equal
+        {
+            double[] pts3 = { 0,0,0,  0,0,0,  0,0,0 };
+            double[] areas = new double[3];
+            ComputeIsovistAreas(pts3, 3, 360, null, 0, 10.0, areas);
+            Check("Test H4 — IsovistAreas batch: 3 identical pts give identical areas",
+                  Math.Abs(areas[0] - areas[1]) < 1e-9 && Math.Abs(areas[1] - areas[2]) < 1e-9,
+                  $"a0={areas[0]:F3} a1={areas[1]:F3} a2={areas[2]:F3}");
+        }
+
+        // Test H5: ComputeIsovistAreas — wall halves the isovist (approx)
+        {
+            // obs at x=-5, wall at x=0 blocks ~half the 2π sweep
+            // Area to left (x<0) = open, area to right blocked at x=0 → should be < half of π*R²
+            double[] ptsWall = { -5, 0, 0 };
+            double[] areasW  = new double[1];
+            ComputeIsovistAreas(ptsWall, 1, 360, wallH, 1, 10.0, areasW);
+
+            double openArea = Math.PI * 10.0 * 10.0; // π*R²
+            // With wall at x=0: right side blocked at d=5, left side open at d=10
+            // Rough check: area > 0 and area < openArea
+            Check("Test H5 — IsovistAreas wall: area < open π*R²",
+                  areasW[0] > 10 && areasW[0] < openArea,
+                  $"wallArea={areasW[0]:F2} openArea={openArea:F2}");
         }
 
         // ── Summary ────────────────────────────────────────────────────────────

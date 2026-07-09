@@ -70,13 +70,23 @@ public:
 
     // Returns true if segment (origin → target) is blocked by any triangle.
     // Ray: P(t) = origin + t*(target-origin), t in [0,1].
-    // tmax = 1 - epsilon so we don't self-intersect at the endpoint.
     bool isOccluded(const Vec3& origin, const Vec3& target) const {
         if (nodes.empty()) return false;
         Vec3 dir = target - origin;
         if (dir.length() < 1e-12) return false;
         Vec3 invD = {1.0/dir.x, 1.0/dir.y, 1.0/dir.z};
-        return queryNode(0, origin, dir, invD, 1.0 - 1e-6);
+        return queryOccluded(0, origin, dir, invD, 1.0 - 1e-6);
+    }
+
+    // Returns distance (in dir-vector units) to first triangle hit in (0, maxT).
+    // Returns maxT if nothing hit — caller uses that as "open sky" sentinel.
+    // Example: dir = unit vector, maxT = maxRange (metres) → returns metres to hit.
+    double firstHitT(const Vec3& origin, const Vec3& dir, double maxT) const {
+        if (nodes.empty()) return maxT;
+        Vec3 invD = {1.0/dir.x, 1.0/dir.y, 1.0/dir.z};
+        double hitT = maxT;
+        queryFirstHit(0, origin, dir, invD, hitT);
+        return hitT;
     }
 
 private:
@@ -101,7 +111,6 @@ private:
         std::sort(triIdx.begin()+start, triIdx.begin()+start+count,
                   [&](int a, int b){ return axisVal(a) < axisVal(b); });
         int mid = start + count/2;
-        // Need fresh refs after potential realloc
         int lc = buildNode(start, mid-start);
         int rc = buildNode(mid, count-(mid-start));
         nodes[idx].left = lc; nodes[idx].right = rc;
@@ -109,20 +118,36 @@ private:
         return idx;
     }
 
-    bool queryNode(int idx, const Vec3& ro, const Vec3& dir, const Vec3& invD, double tmax) const {
+    // Occlusion query (any hit → return true immediately)
+    bool queryOccluded(int idx, const Vec3& ro, const Vec3& dir, const Vec3& invD, double tmax) const {
         const BVHNode& n = nodes[idx];
         if (!n.box.intersectRay(ro, invD, tmax)) return false;
         if (n.triCount > 0) { // leaf
             for (int i = n.triStart; i < n.triStart+n.triCount; ++i)
-                if (moller(ro, dir, tris[triIdx[i]], tmax)) return true;
+                if (mollerBool(ro, dir, tris[triIdx[i]], tmax)) return true;
             return false;
         }
-        return queryNode(n.left, ro, dir, invD, tmax) ||
-               queryNode(n.right, ro, dir, invD, tmax);
+        return queryOccluded(n.left, ro, dir, invD, tmax) ||
+               queryOccluded(n.right, ro, dir, invD, tmax);
     }
 
-    // Möller–Trumbore ray–triangle intersection
-    static bool moller(const Vec3& ro, const Vec3& rd, const Triangle& tri, double tmax) {
+    // First-hit query (find minimum t; tmax shrinks as closer hits are found)
+    void queryFirstHit(int idx, const Vec3& ro, const Vec3& dir, const Vec3& invD, double& tmax) const {
+        const BVHNode& n = nodes[idx];
+        if (!n.box.intersectRay(ro, invD, tmax)) return;
+        if (n.triCount > 0) { // leaf
+            for (int i = n.triStart; i < n.triStart + n.triCount; ++i) {
+                double t = mollerT(ro, dir, tris[triIdx[i]]);
+                if (t < tmax) tmax = t;
+            }
+            return;
+        }
+        queryFirstHit(n.left,  ro, dir, invD, tmax);
+        queryFirstHit(n.right, ro, dir, invD, tmax);
+    }
+
+    // Möller–Trumbore: returns bool (any-hit for occlusion test)
+    static bool mollerBool(const Vec3& ro, const Vec3& rd, const Triangle& tri, double tmax) {
         const double EPS = 1e-8;
         Vec3 e1 = tri.v1 - tri.v0, e2 = tri.v2 - tri.v0;
         Vec3 h = rd.cross(e2);
@@ -137,5 +162,23 @@ private:
         if (v < 0 || u + v > 1) return false;
         double t = f * e2.dot(q);
         return t > 1e-6 && t < tmax;
+    }
+
+    // Möller–Trumbore: returns parametric t of intersection, or 1e18 if none
+    static double mollerT(const Vec3& ro, const Vec3& rd, const Triangle& tri) {
+        const double EPS = 1e-8;
+        Vec3 e1 = tri.v1 - tri.v0, e2 = tri.v2 - tri.v0;
+        Vec3 h = rd.cross(e2);
+        double a = e1.dot(h);
+        if (std::fabs(a) < EPS) return 1e18;
+        double f = 1.0 / a;
+        Vec3 s = ro - tri.v0;
+        double u = f * s.dot(h);
+        if (u < 0.0 || u > 1.0) return 1e18;
+        Vec3 q = s.cross(e1);
+        double v = f * rd.dot(q);
+        if (v < 0.0 || u + v > 1.0) return 1e18;
+        double t = f * e2.dot(q);
+        return (t > 1e-6) ? t : 1e18;
     }
 };

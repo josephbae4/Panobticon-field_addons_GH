@@ -51,6 +51,8 @@ namespace Panobticon.Components
             p.AddIntegerParameter("RayCount", "RC",   "Ray count per observer for Line/Surface modes.",GH_ParamAccess.item, 360);
             p.AddNumberParameter("Threshold", "Th",   "Iso-value threshold for Volume voxel mesh.",    GH_ParamAccess.item, 0.1);
             p.AddIntegerParameter("LodFactor","LOD",  "Preview LOD: N is divided by this (1=full, 2=half, 4=quarter). Point/Volume only.", GH_ParamAccess.item, 1);
+            p.AddVectorParameter("Directions","Dir",  "Viewing direction per observer (optional; default omnidirectional).",               GH_ParamAccess.list);
+            p.AddNumberParameter("FovDeg",   "FOV",  "Field-of-view cone angle in degrees (default 360 = omnidirectional).",             GH_ParamAccess.item, 360.0);
             p[1].Optional = true;
             p[2].Optional = true;
             p[3].Optional = true;
@@ -59,6 +61,8 @@ namespace Panobticon.Components
             p[6].Optional = true;
             p[7].Optional = true;
             p[8].Optional = true;
+            p[9].Optional = true;
+            p[10].Optional = true;
         }
 
         protected override void RegisterOutputParams(GH_OutputParamManager p)
@@ -84,6 +88,8 @@ namespace Panobticon.Components
             int rayCount = 360;
             double threshold = 0.1;
             int lodFactor = 1;
+            var directions = new List<Vector3d>();
+            double fovDeg = 360.0;
 
             if (!DA.GetDataList(0, observers) || observers.Count == 0) return;
             DA.GetDataList(1, obstaclesGoo);
@@ -94,6 +100,8 @@ namespace Panobticon.Components
             DA.GetData(6, ref rayCount);
             DA.GetData(7, ref threshold);
             DA.GetData(8, ref lodFactor);
+            DA.GetDataList(9, directions);
+            DA.GetData(10, ref fovDeg);
 
             if (cellSize <= 0) cellSize = 1.0;
             if (n < 1) n = 1;
@@ -118,21 +126,21 @@ namespace Panobticon.Components
 
             switch (Mode)
             {
-                case 0: SolvePoint(DA, observers, obstacles, origin, cellSize, effectiveN, maxRange); break;
+                case 0: SolvePoint(DA, observers, directions, obstacles, origin, cellSize, effectiveN, maxRange, fovDeg); break;
                 case 1: SolveLine(DA, observers, obstacles, maxRange, rayCount); break;
                 case 2: SolveSurface(DA, observers, obstacles, maxRange, rayCount); break;
-                case 3: SolveVolume(DA, observers, obstacles, origin, cellSize, effectiveN, maxRange, threshold); break;
+                case 3: SolveVolume(DA, observers, directions, obstacles, origin, cellSize, effectiveN, maxRange, threshold, fovDeg); break;
             }
         }
 
         // ── Mode 0: Point ─────────────────────────────────────────────────────
 
         private void SolvePoint(IGH_DataAccess DA,
-            List<Point3d> observers, List<GeometryBase> obstacles,
-            Point3d origin, double cellSize, int n, double maxRange)
+            List<Point3d> observers, List<Vector3d> directions, List<GeometryBase> obstacles,
+            Point3d origin, double cellSize, int n, double maxRange, double fovDeg)
         {
             int nx = n, ny = n, nz = n;
-            double[] obsArr  = FlattenPoints(observers);
+            double[] obsArr  = FieldUtil.FlattenObservers(observers, directions);
             double[] triArr  = FieldUtil.FlattenTris(obstacles);
             double[] field   = new double[nx * ny * nz];
 
@@ -142,7 +150,7 @@ namespace Panobticon.Components
                     obsArr, observers.Count,
                     triArr, triArr.Length / 9,
                     origin.X, origin.Y, origin.Z,
-                    cellSize, nx, ny, nz, maxRange);
+                    cellSize, nx, ny, nz, maxRange, fovDeg);
             }
             else
             {
@@ -178,20 +186,44 @@ namespace Panobticon.Components
             List<Point3d> observers, List<GeometryBase> obstacles,
             double maxRange, int rayCount)
         {
-            var obsMesh = FieldUtil.MergeObstacleMesh(obstacles);
-            var dirs = FieldUtil.FibonacciSphere(rayCount);
+            var dirs   = FieldUtil.FibonacciSphere(rayCount);
+            var rays   = new List<Line>(observers.Count * dirs.Length);
+            var hits   = new List<Point3d>(observers.Count * dirs.Length);
 
-            var rays = new List<Line>(observers.Count * rayCount);
-            var hits = new List<Point3d>(observers.Count * rayCount);
-
-            foreach (var obs in observers)
+            if (PanobticonCoreBridge.IsAvailable)
             {
-                foreach (var dir in dirs)
+                // Flatten dirs to double[] once; C++ BVH builds once per observer call
+                double[] triArr  = FieldUtil.FlattenTris(obstacles);
+                int      nTri    = triArr.Length / 9;
+                double[] dirsArr = new double[dirs.Length * 3];
+                for (int i = 0; i < dirs.Length; i++)
                 {
-                    Point3d hitPt = FieldUtil.FirstHit(obs, dir, obsMesh, maxRange);
-                    rays.Add(new Line(obs, hitPt));
-                    hits.Add(hitPt);
+                    dirsArr[i * 3]     = dirs[i].X;
+                    dirsArr[i * 3 + 1] = dirs[i].Y;
+                    dirsArr[i * 3 + 2] = dirs[i].Z;
                 }
+                foreach (var obs in observers)
+                {
+                    double[] hitArr = PanobticonCoreBridge.CallTraceRays(
+                        obs.X, obs.Y, obs.Z, dirsArr, triArr, nTri, maxRange);
+                    for (int i = 0; i < dirs.Length; i++)
+                    {
+                        var hitPt = new Point3d(hitArr[i*3], hitArr[i*3+1], hitArr[i*3+2]);
+                        rays.Add(new Line(obs, hitPt));
+                        hits.Add(hitPt);
+                    }
+                }
+            }
+            else
+            {
+                var obsMesh = FieldUtil.MergeObstacleMesh(obstacles);
+                foreach (var obs in observers)
+                    foreach (var dir in dirs)
+                    {
+                        Point3d hitPt = FieldUtil.FirstHit(obs, dir, obsMesh, maxRange);
+                        rays.Add(new Line(obs, hitPt));
+                        hits.Add(hitPt);
+                    }
             }
 
             DA.SetDataList(2, rays);
@@ -204,21 +236,38 @@ namespace Panobticon.Components
             List<Point3d> observers, List<GeometryBase> obstacles,
             double maxRange, int rayCount)
         {
-            var obsMesh = FieldUtil.MergeObstacleMesh(obstacles);
-            var dirs2D  = FieldUtil.Radial2D(rayCount);
             var allMeshes = new List<Mesh>(observers.Count);
 
-            foreach (var obs in observers)
+            if (PanobticonCoreBridge.IsAvailable)
             {
-                var boundary = new List<Point3d>(rayCount);
-                foreach (var dir in dirs2D)
+                double[] triArr = FieldUtil.FlattenTris(obstacles);
+                int      nTri   = triArr.Length / 9;
+                foreach (var obs in observers)
                 {
-                    // Keep observer Z for the 2D slice
-                    var dir3d = new Vector3d(dir.X, dir.Y, 0);
-                    boundary.Add(FieldUtil.FirstHit(obs, dir3d, obsMesh, maxRange));
+                    double[] bndArr = PanobticonCoreBridge.CallComputeIsovist2D(
+                        obs.X, obs.Y, obs.Z, rayCount, triArr, nTri, maxRange);
+                    var boundary = new List<Point3d>(rayCount);
+                    for (int i = 0; i < rayCount; i++)
+                        boundary.Add(new Point3d(bndArr[i*3], bndArr[i*3+1], bndArr[i*3+2]));
+                    Mesh iso = FieldUtil.IsovistMesh(obs, boundary);
+                    if (iso != null) allMeshes.Add(iso);
                 }
-                Mesh iso = FieldUtil.IsovistMesh(obs, boundary);
-                if (iso != null) allMeshes.Add(iso);
+            }
+            else
+            {
+                var obsMesh = FieldUtil.MergeObstacleMesh(obstacles);
+                var dirs2D  = FieldUtil.Radial2D(rayCount);
+                foreach (var obs in observers)
+                {
+                    var boundary = new List<Point3d>(rayCount);
+                    foreach (var dir in dirs2D)
+                    {
+                        var dir3d = new Vector3d(dir.X, dir.Y, 0);
+                        boundary.Add(FieldUtil.FirstHit(obs, dir3d, obsMesh, maxRange));
+                    }
+                    Mesh iso = FieldUtil.IsovistMesh(obs, boundary);
+                    if (iso != null) allMeshes.Add(iso);
+                }
             }
 
             if (allMeshes.Count == 0) return;
@@ -231,11 +280,11 @@ namespace Panobticon.Components
         // ── Mode 3: Volume ────────────────────────────────────────────────────
 
         private void SolveVolume(IGH_DataAccess DA,
-            List<Point3d> observers, List<GeometryBase> obstacles,
-            Point3d origin, double cellSize, int n, double maxRange, double threshold)
+            List<Point3d> observers, List<Vector3d> directions, List<GeometryBase> obstacles,
+            Point3d origin, double cellSize, int n, double maxRange, double threshold, double fovDeg)
         {
             int nx = n, ny = n, nz = n;
-            double[] obsArr = FlattenPoints(observers);
+            double[] obsArr = FieldUtil.FlattenObservers(observers, directions);
             double[] triArr = FieldUtil.FlattenTris(obstacles);
             double[] field;
 
@@ -245,7 +294,7 @@ namespace Panobticon.Components
                     obsArr, observers.Count,
                     triArr, triArr.Length / 9,
                     origin.X, origin.Y, origin.Z,
-                    cellSize, nx, ny, nz, maxRange);
+                    cellSize, nx, ny, nz, maxRange, fovDeg);
             }
             else
             {
@@ -313,20 +362,6 @@ namespace Panobticon.Components
                 field[vi] = (double)visible / observers.Count;
             }
             return field;
-        }
-
-        // ── Helpers ───────────────────────────────────────────────────────────
-
-        private static double[] FlattenPoints(List<Point3d> pts)
-        {
-            var arr = new double[pts.Count * 3];
-            for (int i = 0; i < pts.Count; i++)
-            {
-                arr[i * 3]     = pts[i].X;
-                arr[i * 3 + 1] = pts[i].Y;
-                arr[i * 3 + 2] = pts[i].Z;
-            }
-            return arr;
         }
 
         // ── Persistence ───────────────────────────────────────────────────────

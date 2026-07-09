@@ -46,9 +46,19 @@ namespace Panobticon.Components
             catch { result = 0; return false; }
         }
 
-        // ── Exports ───────────────────────────────────────────────────────────
+        // ── P/Invoke declarations ─────────────────────────────────────────────
+
         [DllImport("PanobticonCore.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern int PanobticonPing();
+
+        [DllImport("PanobticonCore.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern void ComputeVisibilityField(
+            double[] observers, int nObs,
+            double[] obstacleTris, int nTri,
+            double originX, double originY, double originZ,
+            double cellSize, int nx, int ny, int nz,
+            double maxRange, double fovDeg,
+            [Out] double[] outField);
 
         [DllImport("PanobticonCore.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern void ComputeTemporalField(
@@ -61,52 +71,31 @@ namespace Panobticon.Components
             [Out] double[] outField,
             [Out] double[] outBlind);
 
-        // observers  : flat [x0,y0,z0, ...] length = nObs*3
-        // obstacleTris: flat [v0x,v0y,v0z, v1x,v1y,v1z, v2x,v2y,v2z, ...] length = nTri*9
-        // outField   : caller-allocated, length = nx*ny*nz
         [DllImport("PanobticonCore.dll", CallingConvention = CallingConvention.Cdecl)]
-        private static extern void ComputeVisibilityField(
-            double[] observers, int nObs,
+        private static extern void TraceRays(
+            double obsX, double obsY, double obsZ,
+            double[] dirs, int nDirs,
             double[] obstacleTris, int nTri,
-            double originX, double originY, double originZ,
-            double cellSize, int nx, int ny, int nz,
-            double maxRange, double fovDeg,
-            [Out] double[] outField);
+            double maxRange,
+            [Out] double[] outHitPts);
+
+        [DllImport("PanobticonCore.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern void ComputeIsovist2D(
+            double obsX, double obsY, double obsZ,
+            int rayCount,
+            double[] obstacleTris, int nTri,
+            double maxRange,
+            [Out] double[] outBoundaryPts);
+
+        [DllImport("PanobticonCore.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern void ComputeIsovistAreas(
+            double[] points, int nPoints,
+            int rayCount,
+            double[] obstacleTris, int nTri,
+            double maxRange,
+            [Out] double[] outAreas);
 
         // ── Public API ────────────────────────────────────────────────────────
-
-        /// <summary>
-        /// Temporal overlay: accumulate visibility field over nSteps observer snapshots.
-        /// observerSeq: flat [nSteps * nObs * 3].
-        /// mode: 0=Union, 1=Intersect, 2=Sum, 3=Product.
-        /// Returns (outField, outBlind), both length nx*ny*nz.
-        /// </summary>
-        public static (double[] field, double[] blind) CallComputeTemporalField(
-            double[] observerSeq, int nSteps, int nObs,
-            double[] obstacleTris, int nTri,
-            double originX, double originY, double originZ,
-            double cellSize, int nx, int ny, int nz,
-            double maxRange, int mode)
-        {
-            int total = nx * ny * nz;
-            var field = new double[total];
-            var blind = new double[total];
-            try
-            {
-                ComputeTemporalField(
-                    observerSeq, nSteps, nObs,
-                    obstacleTris ?? new double[0], nTri,
-                    originX, originY, originZ,
-                    cellSize, nx, ny, nz,
-                    maxRange, 360.0, mode,
-                    field, blind);
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine("ComputeTemporalField P/Invoke: " + ex.Message);
-            }
-            return (field, blind);
-        }
 
         public static double[] CallComputeVisibilityField(
             double[] observers, int nObs,
@@ -128,10 +117,112 @@ namespace Panobticon.Components
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine("PanobticonCore P/Invoke failed: " + ex.Message);
-                // outField stays zero — caller can detect and fallback
+                System.Diagnostics.Debug.WriteLine("ComputeVisibilityField P/Invoke: " + ex.Message);
             }
             return result;
+        }
+
+        public static (double[] field, double[] blind) CallComputeTemporalField(
+            double[] observerSeq, int nSteps, int nObs,
+            double[] obstacleTris, int nTri,
+            double originX, double originY, double originZ,
+            double cellSize, int nx, int ny, int nz,
+            double maxRange, int mode, double fovDeg = 360.0)
+        {
+            int total = nx * ny * nz;
+            var field = new double[total];
+            var blind = new double[total];
+            try
+            {
+                ComputeTemporalField(
+                    observerSeq, nSteps, nObs,
+                    obstacleTris ?? new double[0], nTri,
+                    originX, originY, originZ,
+                    cellSize, nx, ny, nz,
+                    maxRange, fovDeg, mode,
+                    field, blind);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("ComputeTemporalField P/Invoke: " + ex.Message);
+            }
+            return (field, blind);
+        }
+
+        /// <summary>
+        /// Trace nDirs rays from one observer via C++ BVH.
+        /// dirs: flat [nDirs*3] unit direction vectors (from FibonacciSphere).
+        /// Returns flat [nDirs*3] hit-point world coords (or obs+dir*maxRange if open sky).
+        /// </summary>
+        public static double[] CallTraceRays(
+            double obsX, double obsY, double obsZ,
+            double[] dirs,
+            double[] obstacleTris, int nTri,
+            double maxRange)
+        {
+            int nDirs = dirs.Length / 3;
+            var outHitPts = new double[nDirs * 3];
+            try
+            {
+                TraceRays(obsX, obsY, obsZ,
+                          dirs, nDirs,
+                          obstacleTris ?? new double[0], nTri,
+                          maxRange, outHitPts);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("TraceRays P/Invoke: " + ex.Message);
+            }
+            return outHitPts;
+        }
+
+        /// <summary>
+        /// Compute 2D isovist boundary polygon at the observer's height via C++ BVH.
+        /// Returns flat [rayCount*3] boundary point coords.
+        /// </summary>
+        public static double[] CallComputeIsovist2D(
+            double obsX, double obsY, double obsZ,
+            int rayCount,
+            double[] obstacleTris, int nTri,
+            double maxRange)
+        {
+            var outPts = new double[rayCount * 3];
+            try
+            {
+                ComputeIsovist2D(obsX, obsY, obsZ, rayCount,
+                                 obstacleTris ?? new double[0], nTri,
+                                 maxRange, outPts);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("ComputeIsovist2D P/Invoke: " + ex.Message);
+            }
+            return outPts;
+        }
+
+        /// <summary>
+        /// Compute 2D isovist area (m²) for each of nPoints voxel centres via C++ BVH.
+        /// BVH is built once; computation is OpenMP-parallelised over nPoints.
+        /// points: flat [nPoints*3].  Returns flat [nPoints] area values.
+        /// </summary>
+        public static double[] CallComputeIsovistAreas(
+            double[] points, int nPoints,
+            int rayCount,
+            double[] obstacleTris, int nTri,
+            double maxRange)
+        {
+            var outAreas = new double[nPoints];
+            try
+            {
+                ComputeIsovistAreas(points, nPoints, rayCount,
+                                    obstacleTris ?? new double[0], nTri,
+                                    maxRange, outAreas);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("ComputeIsovistAreas P/Invoke: " + ex.Message);
+            }
+            return outAreas;
         }
     }
 }

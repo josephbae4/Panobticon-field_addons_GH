@@ -68,7 +68,6 @@ namespace Panobticon.Components
             if (maxRadius <= 0) maxRadius = 10.0;
 
             var obstacles = AsymUtil.ToGeometry(obstaclesGoo);
-            var s = BR_SimulationSettings.Default;
 
             int total = vf.NX * vf.NY * vf.NZ;
             if (total > 5000)
@@ -77,19 +76,40 @@ namespace Panobticon.Components
                     "Large grids may be slow — reduce N or increase LodFactor.");
 
             // Compute isovist area per voxel centre
-            var isoAreas   = new double[total];
-            double isoMax  = 0;
-            for (int vi = 0; vi < total; vi++)
-            {
-                int iz = vi / (vf.NX * vf.NY);
-                int rem = vi % (vf.NX * vf.NY);
-                int iy  = rem / vf.NX;
-                int ix  = rem % vf.NX;
-                Point3d ctr = vf.VoxelCenter(ix, iy, iz);
+            double[] isoAreas;
+            double   isoMax;
 
-                double area = BR_IsovistBaseline.IsovistArea2D(ctr, obstacles, rayCount, maxRadius, s);
-                isoAreas[vi] = area;
-                if (area > isoMax) isoMax = area;
+            if (PanobticonCoreBridge.IsAvailable)
+            {
+                // Build flat voxel-centre array, call C++ batch isovist (BVH built once, OpenMP parallel)
+                double[] ptsArr = new double[total * 3];
+                for (int vi = 0; vi < total; vi++)
+                {
+                    int iz = vi / (vf.NX * vf.NY), rem = vi % (vf.NX * vf.NY);
+                    int iy = rem / vf.NX,           ix  = rem % vf.NX;
+                    Point3d ctr = vf.VoxelCenter(ix, iy, iz);
+                    ptsArr[vi*3] = ctr.X; ptsArr[vi*3+1] = ctr.Y; ptsArr[vi*3+2] = ctr.Z;
+                }
+                double[] triArr = FieldUtil.FlattenTris(obstacles);
+                isoAreas = PanobticonCoreBridge.CallComputeIsovistAreas(
+                    ptsArr, total, rayCount, triArr, triArr.Length / 9, maxRadius);
+                isoMax = 0;
+                foreach (var a in isoAreas) if (a > isoMax) isoMax = a;
+            }
+            else
+            {
+                var s = BR_SimulationSettings.Default;
+                isoAreas = new double[total];
+                isoMax   = 0;
+                for (int vi = 0; vi < total; vi++)
+                {
+                    int iz = vi / (vf.NX * vf.NY), rem = vi % (vf.NX * vf.NY);
+                    int iy = rem / vf.NX,           ix  = rem % vf.NX;
+                    Point3d ctr = vf.VoxelCenter(ix, iy, iz);
+                    double area = BR_IsovistBaseline.IsovistArea2D(ctr, obstacles, rayCount, maxRadius, s);
+                    isoAreas[vi] = area;
+                    if (area > isoMax) isoMax = area;
+                }
             }
 
             // Normalise isovist areas to [0,1]
